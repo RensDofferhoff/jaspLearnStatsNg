@@ -1,0 +1,21 @@
+{
+  "protocol_version": 2,
+  "runner": "r-ng",
+  "runtime": "r-ng",
+  "name": "jaspLearnStatsNg",
+  "package": "jaspLearnStatsNg",
+  "version": "0.1.0",
+  "minJaspVersion": "0.96.0",
+  "analyses": [
+    "LSTnormDist",
+    "LSTbinomDist",
+    "LSTcentralLimitTheorem",
+    "LSTstandardError",
+    "LSTdescriptives",
+    "LSTsampleVariability",
+    "pValues",
+    "LSTconfidenceIntervals",
+    "LSeffectSizes",
+    "LSTdecisionTree"
+  ]
+}

@@ -1,0 +1,46 @@
+Package: jaspLearnStatsNg
+Type: Package
+Title: NEO JASP Learn Stats Module (R NG SDK)
+Version: 0.1.0
+Authors@R: person("JASP", "Team", email = "info@jasp-stats.org", role = c("aut", "cre"))
+Description: Complete R Next-Generation port of jaspLearnStats (Normal and
+    Binomial Distributions, Central Limit Theorem, Standard Error, Descriptive
+    Statistics, Sample Variability, P Values, Confidence Intervals, Effect
+    Sizes, and Statistical Test Decision Tree) powered by Classic R statistical
+    engines (stats, extraDistr, HDInterval, metafor, psych, igraph, tidyr,
+    jaspStatsNg) with automatic content-addressed step caching, hybrid zero-input
+    and D11-encoded dataset support, and interactive theme-free Vega-Lite v6
+    jaspGraphsNg visualizations.
+License: GPL (>= 2)
+Encoding: UTF-8
+Imports:
+    extraDistr,
+    grDevices,
+    HDInterval,
+    igraph,
+    jaspGraphsNg,
+    jaspNg,
+    jaspStatsNg,
+    metafor,
+    psych,
+    stats,
+    tidyr,
+    utils
+Suggests:
+    jsonlite,
+    testthat
+Config/testthat/edition: 3
+Collate:
+    'common.R'
+    'plots.R'
+    'distributions.R'
+    'sampling.R'
+    'descriptives.R'
+    'inference.R'
+    'effect_sizes.R'
+    'decision_tree.R'
+    'zzz.R'
+Remotes:
+    RensDofferhoff/jaspNg,
+    RensDofferhoff/jaspGraphsNg,
+    RensDofferhoff/jaspStatsNg
