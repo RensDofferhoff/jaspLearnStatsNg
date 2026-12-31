@@ -1,26 +1,69 @@
 # Shared theme-free Vega-Lite v6 plot builders for `jaspLearnStatsNg`.
-# All specs use `jaspGraphsNg::vl_*`, set `clip = TRUE`, avoid `jasp_zoom`,
-# keep data.frames lazy for automatic Arrow externalization (>3,000 rows),
-# wrap single-element scale domains/ranges via `as.list()`, and enforce
+# Built directly on `jaspGraphsNg` high-level builders (`jg_step_curve`,
+# `jg_distribution_plot`, `jg_pp_plot`, `jg_discrete_color_scale`) and `vl_*`
+# DSL primitives with `clip = TRUE`, zero `jasp_zoom`, lazy DataFrames, and
 # shared legends (`legends.length >= 1`) on every grouped/multi-series plot.
 
-.lst_vl_color_scale <- function(domain, range = NULL) {
-  dom <- as.list(as.character(domain))
-  if (is.null(range)) {
-    jaspGraphsNg::vl_scale(domain = dom)
+.lst_color_enc <- function(field, domain, title = "Series", palette = "colorblind", colors = NULL) {
+  dom <- unique(as.character(domain))
+  sc <- jaspGraphsNg::jg_discrete_color_scale(dom, palette_name = palette, custom_colors = colors)
+  jaspGraphsNg::vl_n(field, title = title, sort = dom, legend = jaspGraphsNg::vl_legend(title = title), scale = sc)
+}
+
+.lst_finalize_layers <- function(layers, width = 500L, height = 300L, shared_color = FALSE, title = NULL) {
+  layers <- layers[!vapply(layers, is.null, logical(1L))]
+  spec <- if (length(layers) == 1L) layers[[1L]] else jaspGraphsNg::vl_layer(layers)
+  if (isTRUE(shared_color) && length(layers) > 1L) {
+    spec <- spec |>
+      jaspGraphsNg::vl_resolve_scale(color = "shared") |>
+      jaspGraphsNg::vl_resolve_legend(color = "shared")
+  }
+  spec |> jaspGraphsNg::vl_properties(width = as.integer(width), height = as.integer(height), title = title)
+}
+
+.lst_x_scale <- function(x_domain = NULL) {
+  if (!is.null(x_domain) && length(x_domain) == 2L && all(is.finite(x_domain))) {
+    jaspGraphsNg::vl_scale(domain = as.numeric(x_domain))
   } else {
-    rng <- as.list(as.character(range[seq_along(dom)]))
-    jaspGraphsNg::vl_scale(domain = dom, range = rng)
+    NULL
   }
 }
 
-# Pre-binned histogram with optional density normalization, rug ticks, normal overlay,
-# and vertical reference rules with shared legend.
+.lst_rug_layer <- function(values, x_label, y_label, x_scale = NULL, max_n = 2000L, size = 7) {
+  n <- length(values)
+  if (n == 0L) return(NULL)
+  rv <- if (n > max_n) values[seq.int(1L, n, length.out = max_n)] else values
+  x_enc <- if (is.null(x_scale)) jaspGraphsNg::vl_q("x", title = x_label) else jaspGraphsNg::vl_q("x", title = x_label, scale = x_scale)
+  jaspGraphsNg::vl_chart(data.frame(x = as.numeric(rv), y = rep(0.0, length(rv)))) |>
+    jaspGraphsNg::vl_mark_tick(thickness = 1.2, size = size, opacity = 0.55, clip = TRUE) |>
+    jaspGraphsNg::vl_encode(x = x_enc, y = jaspGraphsNg::vl_q("y", title = y_label))
+}
+
+.lst_vlines_layer <- function(vlines, x_label, col_enc, x_scale = NULL, field_name = "label") {
+  if (is.null(vlines) || !is.data.frame(vlines) || nrow(vlines) == 0L) return(NULL)
+  x_enc <- if (is.null(x_scale)) jaspGraphsNg::vl_q("x", title = x_label) else jaspGraphsNg::vl_q("x", title = x_label, scale = x_scale)
+  jaspGraphsNg::vl_chart(vlines) |>
+    jaspGraphsNg::vl_mark_rule(strokeWidth = 2.0, strokeDash = c(5, 3), clip = TRUE) |>
+    jaspGraphsNg::vl_encode(
+      x       = x_enc,
+      color   = col_enc,
+      tooltip = list(
+        jaspGraphsNg::vl_tooltip(paste0(field_name, ":N"), title = "Statistic"),
+        jaspGraphsNg::vl_tooltip("x:Q", format = ".3f", title = "Value")
+      )
+    )
+}
+
+# Pre-binned histogram with optional count/density/rel_freq y-axis, rug ticks,
+# theoretical curve overlay, and vertical reference rules with shared legend.
 .lst_vl_histogram <- function(values,
                               x_label = "Value",
+                              y_label = NULL,
                               bin_width_type = "sturges",
                               manual_bins = 30L,
+                              use_pretty = TRUE,
                               density = FALSE,
+                              y_mode = if (isTRUE(density)) "density" else "count",
                               show_rugs = FALSE,
                               vlines = NULL,
                               normal_overlay = NULL,
@@ -30,32 +73,21 @@
                               height = 300L) {
   arr <- as.numeric(values)
   arr <- arr[is.finite(arr)]
-  if (length(arr) == 0L) stop("Cannot build histogram from empty values.", call. = FALSE)
-
-  edges <- .lst_histogram_edges(arr, bin_width_type = bin_width_type, manual_bins = manual_bins)
-  h <- .lst_with_null_device(graphics::hist(arr, breaks = edges, plot = FALSE, right = FALSE))
-  counts <- as.integer(h$counts)
-  widths <- pmax(diff(h$breaks), 1e-12)
-  dens <- counts / (length(arr) * widths)
-  y_vals <- if (isTRUE(density)) dens else as.numeric(counts)
-  y_title <- if (isTRUE(density)) "Density" else "Count"
-
-  hist_df <- data.frame(
-    bin_start = as.numeric(h$breaks[-length(h$breaks)]),
-    bin_end   = as.numeric(h$breaks[-1L]),
-    y         = y_vals,
-    count     = counts
+  hist_df <- .lst_hist_df(
+    arr,
+    bin_width_type = bin_width_type,
+    manual_bins    = manual_bins,
+    use_pretty     = use_pretty,
+    mode           = y_mode
   )
+  y_title <- y_label %||% switch(y_mode, density = "Density", rel_freq = "Rel. Freq", "Count")
+  y_fmt <- if (identical(y_mode, "count")) "d" else ".4f"
 
-  x_scale <- if (!is.null(x_domain) && length(x_domain) == 2L && all(is.finite(x_domain))) {
-    jaspGraphsNg::vl_scale(domain = as.list(as.numeric(x_domain)))
-  } else {
-    NULL
-  }
-  x_enc <- if (is.null(x_scale)) {
+  x_sc <- .lst_x_scale(x_domain)
+  x_enc <- if (is.null(x_sc)) {
     jaspGraphsNg::vl_q("bin_start", bin = list(binned = TRUE), title = x_label)
   } else {
-    jaspGraphsNg::vl_q("bin_start", bin = list(binned = TRUE), title = x_label, scale = x_scale)
+    jaspGraphsNg::vl_q("bin_start", bin = list(binned = TRUE), title = x_label, scale = x_sc)
   }
 
   bars <- jaspGraphsNg::vl_chart(hist_df) |>
@@ -68,103 +100,50 @@
         jaspGraphsNg::vl_tooltip("bin_start:Q", format = ".3f", title = "Bin Start"),
         jaspGraphsNg::vl_tooltip("bin_end:Q", format = ".3f", title = "Bin End"),
         jaspGraphsNg::vl_tooltip("count:Q", title = "Count"),
-        jaspGraphsNg::vl_tooltip("y:Q", format = if (isTRUE(density)) ".4f" else "d", title = y_title)
+        jaspGraphsNg::vl_tooltip("y:Q", format = y_fmt, title = y_title)
       )
     )
 
   layers <- list(bars)
-
-  # Optional rug marks
   if (isTRUE(show_rugs)) {
-    rug_vals <- if (length(arr) > 2000L) {
-      arr[seq.int(1L, length(arr), length.out = 2000L)]
-    } else {
-      arr
-    }
-    rug_df <- data.frame(x = rug_vals, y = rep(0.0, length(rug_vals)))
-    rug_x <- if (is.null(x_scale)) {
-      jaspGraphsNg::vl_q("x", title = x_label)
-    } else {
-      jaspGraphsNg::vl_q("x", title = x_label, scale = x_scale)
-    }
-    layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(rug_df) |>
-      jaspGraphsNg::vl_mark_tick(thickness = 1.2, size = 8, opacity = 0.6, clip = TRUE) |>
-      jaspGraphsNg::vl_encode(
-        x = rug_x,
-        y = jaspGraphsNg::vl_q("y", title = y_title)
-      )
+    layers[[length(layers) + 1L]] <- .lst_rug_layer(arr, x_label, y_title, x_scale = x_sc, size = 8)
   }
 
-  # Track shared color domain for overlays + vlines so legend is unified and clean
-  pal_cols <- .lst_palette_colors(palette, n = 8L)
-  series_labels <- character(0)
-  if (!is.null(normal_overlay) && is.data.frame(normal_overlay) && nrow(normal_overlay) > 1L) {
-    series_labels <- c(series_labels, unique(as.character(normal_overlay$series)))
-  }
-  if (!is.null(vlines) && is.data.frame(vlines) && nrow(vlines) > 0L) {
-    series_labels <- c(series_labels, unique(as.character(vlines$label)))
-  }
-  series_labels <- unique(series_labels)
-  has_color_legend <- length(series_labels) > 0L
-  col_scale <- if (has_color_legend) .lst_vl_color_scale(series_labels, pal_cols) else NULL
+  has_ov <- !is.null(normal_overlay) && is.data.frame(normal_overlay) && nrow(normal_overlay) > 1L
+  has_vl <- !is.null(vlines) && is.data.frame(vlines) && nrow(vlines) > 0L
+  series_labels <- unique(c(
+    if (has_ov) as.character(normal_overlay$series),
+    if (has_vl) as.character(vlines$label)
+  ))
+  has_legend <- length(series_labels) > 0L
+  leg_title <- if (has_ov) "Overlay" else "Summary"
 
-  if (!is.null(normal_overlay) && is.data.frame(normal_overlay) && nrow(normal_overlay) > 1L) {
-    ov_x <- if (is.null(x_scale)) {
-      jaspGraphsNg::vl_q("x", title = x_label)
-    } else {
-      jaspGraphsNg::vl_q("x", title = x_label, scale = x_scale)
-    }
+  if (has_ov) {
+    ov_x <- if (is.null(x_sc)) jaspGraphsNg::vl_q("x", title = x_label) else jaspGraphsNg::vl_q("x", title = x_label, scale = x_sc)
     layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(normal_overlay) |>
       jaspGraphsNg::vl_mark_line(strokeWidth = 2.0, clip = TRUE) |>
       jaspGraphsNg::vl_encode(
         x       = ov_x,
         y       = jaspGraphsNg::vl_q("y", title = y_title),
-        color   = jaspGraphsNg::vl_n("series", title = "Overlay",
-                                     legend = jaspGraphsNg::vl_legend(title = "Overlay"),
-                                     scale = col_scale),
+        color   = .lst_color_enc("series", series_labels, title = leg_title, palette = palette),
         tooltip = list(
-          jaspGraphsNg::vl_tooltip("series:N", title = "Overlay"),
+          jaspGraphsNg::vl_tooltip("series:N", title = leg_title),
           jaspGraphsNg::vl_tooltip("x:Q", format = ".3f", title = x_label),
           jaspGraphsNg::vl_tooltip("y:Q", format = ".4f", title = y_title)
         )
       )
   }
 
-  if (!is.null(vlines) && is.data.frame(vlines) && nrow(vlines) > 0L) {
-    vl_x <- if (is.null(x_scale)) {
-      jaspGraphsNg::vl_q("x", title = x_label)
-    } else {
-      jaspGraphsNg::vl_q("x", title = x_label, scale = x_scale)
-    }
-    legend_title <- if (!is.null(normal_overlay)) "Overlay" else "Summary"
-    layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(vlines) |>
-      jaspGraphsNg::vl_mark_rule(strokeWidth = 2.0, strokeDash = c(5, 3), clip = TRUE) |>
-      jaspGraphsNg::vl_encode(
-        x       = vl_x,
-        color   = jaspGraphsNg::vl_n("label", title = legend_title,
-                                     legend = jaspGraphsNg::vl_legend(title = legend_title),
-                                     scale = col_scale),
-        tooltip = list(
-          jaspGraphsNg::vl_tooltip("label:N", title = "Statistic"),
-          jaspGraphsNg::vl_tooltip("x:Q", format = ".3f", title = "Value")
-        )
-      )
+  if (has_vl) {
+    col_vl <- .lst_color_enc("label", series_labels, title = leg_title, palette = palette)
+    layers[[length(layers) + 1L]] <- .lst_vlines_layer(vlines, x_label, col_vl, x_scale = x_sc)
   }
 
-  if (length(layers) == 1L) {
-    return(bars |> jaspGraphsNg::vl_properties(width = as.integer(width), height = as.integer(height)))
-  }
-  spec <- do.call(jaspGraphsNg::vl_layer, layers) |>
-    jaspGraphsNg::vl_properties(width = as.integer(width), height = as.integer(height))
-  if (has_color_legend) {
-    spec <- spec |>
-      jaspGraphsNg::vl_resolve_scale(color = "shared") |>
-      jaspGraphsNg::vl_resolve_legend(color = "shared")
-  }
-  spec
+  .lst_finalize_layers(layers, width = width, height = height, shared_color = has_legend)
 }
 
-# Empirical CDF plot with optional theoretical CDF overlay (with shared legend).
+# Empirical CDF plot (via `jg_step_curve`), with optional theoretical CDF overlay
+# (via `jg_distribution_plot(..., empirical_type = "ecdf")`).
 .lst_vl_ecdf <- function(values,
                          var_label,
                          fitted_x = NULL,
@@ -173,82 +152,40 @@
                          height = 300L) {
   sx <- sort(as.numeric(values))
   n <- length(sx)
-  probs <- seq_len(n) / n
+  emp_df <- data.frame(x = sx, y = seq_len(n) / n)
   y_title <- "Probability P(X <= x)"
-  has_fit <- !is.null(fitted_x) && !is.null(fitted_y) && length(fitted_x) >= 2L
 
-  emp_df <- data.frame(x = sx, y = probs, series = rep("Empirical", n))
-  emp_layer <- if (has_fit) {
-    col_sc <- .lst_vl_color_scale(c("Empirical", "Theoretical CDF"))
-    jaspGraphsNg::vl_chart(emp_df) |>
-      jaspGraphsNg::vl_mark_line(interpolate = "step-after", strokeWidth = 2.0, clip = TRUE) |>
-      jaspGraphsNg::vl_encode(
-        x       = jaspGraphsNg::vl_q("x", title = var_label),
-        y       = jaspGraphsNg::vl_q("y", title = y_title, scale = jaspGraphsNg::vl_scale(domain = as.list(c(0, 1)))),
-        color   = jaspGraphsNg::vl_n("series", title = "Curve",
-                                     legend = jaspGraphsNg::vl_legend(title = "Curve"),
-                                     scale = col_sc),
-        tooltip = list(
-          jaspGraphsNg::vl_tooltip("x:Q", format = ".3f", title = var_label),
-          jaspGraphsNg::vl_tooltip("y:Q", format = ".3f", title = "ECDF")
-        )
-      )
-  } else {
-    jaspGraphsNg::vl_chart(emp_df) |>
-      jaspGraphsNg::vl_mark_line(interpolate = "step-after", strokeWidth = 2.0, clip = TRUE) |>
-      jaspGraphsNg::vl_encode(
-        x       = jaspGraphsNg::vl_q("x", title = var_label),
-        y       = jaspGraphsNg::vl_q("y", title = y_title, scale = jaspGraphsNg::vl_scale(domain = as.list(c(0, 1)))),
-        tooltip = list(
-          jaspGraphsNg::vl_tooltip("x:Q", format = ".3f", title = var_label),
-          jaspGraphsNg::vl_tooltip("y:Q", format = ".3f", title = "ECDF")
-        )
-      )
+  if (!is.null(fitted_x) && !is.null(fitted_y) && length(fitted_x) >= 2L) {
+    return(jaspGraphsNg::jg_distribution_plot(
+      x              = fitted_x,
+      y              = fitted_y,
+      type           = "continuous",
+      curve_label    = "Theoretical CDF",
+      x_label        = var_label,
+      y_label        = y_title,
+      empirical_df   = emp_df,
+      empirical_type = "ecdf",
+      y_domain       = c(0.0, 1.0),
+      width          = width,
+      height         = height
+    ))
   }
 
-  layers <- list(emp_layer)
-  if (has_fit) {
-    col_sc <- .lst_vl_color_scale(c("Empirical", "Theoretical CDF"))
-    fit_df <- data.frame(
-      x      = as.numeric(fitted_x),
-      y      = as.numeric(fitted_y),
-      series = rep("Theoretical CDF", length(fitted_x))
-    )
-    layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(fit_df) |>
-      jaspGraphsNg::vl_mark_line(strokeDash = c(5, 3), strokeWidth = 2.0, clip = TRUE) |>
-      jaspGraphsNg::vl_encode(
-        x       = jaspGraphsNg::vl_q("x", title = var_label),
-        y       = jaspGraphsNg::vl_q("y", title = y_title, scale = jaspGraphsNg::vl_scale(domain = as.list(c(0, 1)))),
-        color   = jaspGraphsNg::vl_n("series", title = "Curve",
-                                     legend = jaspGraphsNg::vl_legend(title = "Curve"),
-                                     scale = col_sc),
-        tooltip = list(
-          jaspGraphsNg::vl_tooltip("x:Q", format = ".3f", title = var_label),
-          jaspGraphsNg::vl_tooltip("y:Q", format = ".3f", title = "Theoretical CDF")
-        )
-      )
-  }
-
-  rug_n <- min(n, 2000L)
-  rug_df <- data.frame(x = sx[seq_len(rug_n)], y = rep(0.0, rug_n))
-  layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(rug_df) |>
-    jaspGraphsNg::vl_mark_tick(thickness = 1.0, size = 7, opacity = 0.5, clip = TRUE) |>
-    jaspGraphsNg::vl_encode(
-      x = jaspGraphsNg::vl_q("x", title = var_label),
-      y = jaspGraphsNg::vl_q("y", title = y_title)
-    )
-
-  spec <- do.call(jaspGraphsNg::vl_layer, layers) |>
-    jaspGraphsNg::vl_properties(width = as.integer(width), height = as.integer(height))
-  if (has_fit) {
-    spec <- spec |>
-      jaspGraphsNg::vl_resolve_scale(color = "shared") |>
-      jaspGraphsNg::vl_resolve_legend(color = "shared")
-  }
-  spec
+  jaspGraphsNg::jg_step_curve(
+    emp_df,
+    x           = "x",
+    y           = "y",
+    interpolate = "step-after",
+    x_label     = var_label,
+    y_label     = y_title,
+    y_domain    = c(0.0, 1.0),
+    width       = width,
+    height      = height
+  )
 }
 
-# Fitted Q-Q plot with optional confidence band and selectable `_row_id` points.
+# Fitted Q-Q plot for arbitrary distribution quantiles with optional Fox/order-statistic CI band
+# and selectable `_row_id` points (uses `jaspStatsNg::js_plotting_positions`).
 .lst_vl_qq <- function(values,
                        row_ids,
                        theo_q_fn,
@@ -260,12 +197,12 @@
   samp <- as.numeric(values[ord])
   rids <- as.integer(row_ids[ord])
   n <- length(samp)
-  a <- if (n <= 10L) 0.375 else 0.5
-  probs <- (seq_len(n) - a) / (n + 1.0 - 2.0 * a)
+  probs <- jaspStatsNg::js_plotting_positions(n, method = if (n <= 10L) "blom" else "hazen")
   theo <- as.numeric(theo_q_fn(probs))
 
   lo <- min(c(theo, samp), na.rm = TRUE)
   hi <- max(c(theo, samp), na.rm = TRUE)
+  nz_scale <- jaspGraphsNg::vl_scale(zero = FALSE)
   layers <- list()
 
   if (!is.null(ci_level) && !is.null(pdf_fn) && n >= 3L) {
@@ -273,36 +210,31 @@
     z_crit <- stats::qnorm(0.5 + 0.5 * ci_level)
     dens <- pmax(as.numeric(pdf_fn(theo)), 1e-12)
     se <- sqrt(probs * (1.0 - probs) / n) * abs(slope) / dens
-    band_df <- data.frame(x = theo, lower = theo - z_crit * se, upper = theo + z_crit * se)
-    layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(band_df) |>
+    layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(
+      data.frame(x = theo, lower = theo - z_crit * se, upper = theo + z_crit * se)
+    ) |>
       jaspGraphsNg::vl_mark_area(opacity = 0.22, clip = TRUE) |>
       jaspGraphsNg::vl_encode(
-        x  = jaspGraphsNg::vl_q("x", title = "Theoretical", scale = jaspGraphsNg::vl_scale(zero = FALSE)),
-        y  = jaspGraphsNg::vl_q("lower", title = "Sample", scale = jaspGraphsNg::vl_scale(zero = FALSE)),
+        x  = jaspGraphsNg::vl_q("x", title = "Theoretical", scale = nz_scale),
+        y  = jaspGraphsNg::vl_q("lower", title = "Sample", scale = nz_scale),
         y2 = jaspGraphsNg::vl_field("upper")
       )
   }
 
-  ref_df <- data.frame(x = c(lo, hi), y = c(lo, hi))
-  layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(ref_df) |>
+  layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(data.frame(x = c(lo, hi), y = c(lo, hi))) |>
     jaspGraphsNg::vl_mark_line(strokeDash = c(5, 4), strokeWidth = 1.5, opacity = 0.75, clip = TRUE) |>
     jaspGraphsNg::vl_encode(
-      x = jaspGraphsNg::vl_q("x", title = "Theoretical", scale = jaspGraphsNg::vl_scale(zero = FALSE)),
-      y = jaspGraphsNg::vl_q("y", title = "Sample", scale = jaspGraphsNg::vl_scale(zero = FALSE))
+      x = jaspGraphsNg::vl_q("x", title = "Theoretical", scale = nz_scale),
+      y = jaspGraphsNg::vl_q("y", title = "Sample", scale = nz_scale)
     )
 
-  pts_df <- data.frame(
-    `_row_id`   = rids,
-    theoretical = theo,
-    sample      = samp,
-    check.names = FALSE
-  )
+  pts_df <- data.frame(`_row_id` = rids, theoretical = theo, sample = samp, check.names = FALSE)
   layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(pts_df) |>
     jaspGraphsNg::vl_mark_circle(size = 45, clip = TRUE) |>
     jaspGraphsNg::vl_params(jaspGraphsNg::vl_select_points()) |>
     jaspGraphsNg::vl_encode(
-      x       = jaspGraphsNg::vl_q("theoretical", title = "Theoretical", scale = jaspGraphsNg::vl_scale(zero = FALSE)),
-      y       = jaspGraphsNg::vl_q("sample", title = "Sample", scale = jaspGraphsNg::vl_scale(zero = FALSE)),
+      x       = jaspGraphsNg::vl_q("theoretical", title = "Theoretical", scale = nz_scale),
+      y       = jaspGraphsNg::vl_q("sample", title = "Sample", scale = nz_scale),
       opacity = jaspGraphsNg::vl_cond("jasp_select", 0.85, 0.25),
       tooltip = list(
         jaspGraphsNg::vl_tooltip("_row_id:Q", title = "Row"),
@@ -311,74 +243,35 @@
       )
     )
 
-  do.call(jaspGraphsNg::vl_layer, layers) |>
-    jaspGraphsNg::vl_properties(width = as.integer(width), height = as.integer(height))
+  .lst_finalize_layers(layers, width = width, height = height)
 }
 
-# Fitted P-P plot with exact Beta order-statistic horizontal CI ribbon and selectable `_row_id` points.
+# Fitted P-P plot delegated directly to `jaspStatsNg::js_pp_envelope()` + `jaspGraphsNg::jg_pp_plot()`.
 .lst_vl_pp <- function(values,
                        row_ids,
                        cdf_fn,
                        ci_level = NULL,
                        width = 460L,
                        height = 320L) {
-  ord <- order(values, method = "radix")
-  samp <- as.numeric(values[ord])
-  rids <- as.integer(row_ids[ord])
-  n <- length(samp)
-  a <- if (n <= 10L) 0.375 else 0.5
-  emp_p <- (seq_len(n) - a) / (n + 1.0 - 2.0 * a)
-  theo_p <- sort(as.numeric(cdf_fn(samp)))
-
-  dom01 <- jaspGraphsNg::vl_scale(domain = as.list(c(0.0, 1.0)))
-  layers <- list()
-
-  if (!is.null(ci_level) && n >= 3L) {
-    alpha <- 1.0 - ci_level
-    idx <- seq_len(n)
-    lower <- stats::qbeta(alpha / 2.0, idx, n - idx + 1.0)
-    upper <- stats::qbeta(1.0 - alpha / 2.0, idx, n - idx + 1.0)
-    # Pre-sorted by y, orient="horizontal", NO order and NO line (Vega-Lite v6 rule)
-    band_df <- data.frame(y = emp_p, lower = lower, upper = upper)
-    layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(band_df) |>
-      jaspGraphsNg::vl_mark_area(orient = "horizontal", opacity = 0.22, clip = TRUE) |>
-      jaspGraphsNg::vl_encode(
-        x  = jaspGraphsNg::vl_q("lower", title = "Theoretical", scale = dom01),
-        x2 = jaspGraphsNg::vl_field("upper"),
-        y  = jaspGraphsNg::vl_q("y", title = "Sample", scale = dom01)
-      )
-  }
-
-  ref_df <- data.frame(x = c(0.0, 1.0), y = c(0.0, 1.0))
-  layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(ref_df) |>
-    jaspGraphsNg::vl_mark_line(strokeDash = c(5, 4), strokeWidth = 1.5, opacity = 0.75, clip = TRUE) |>
-    jaspGraphsNg::vl_encode(
-      x = jaspGraphsNg::vl_q("x", title = "Theoretical", scale = dom01),
-      y = jaspGraphsNg::vl_q("y", title = "Sample", scale = dom01)
-    )
-
-  pts_df <- data.frame(
-    `_row_id`   = rids,
-    theoretical = theo_p,
-    sample      = emp_p,
-    check.names = FALSE
+  n <- length(values)
+  has_ci <- !is.null(ci_level) && n >= 3L
+  env <- jaspStatsNg::js_pp_envelope(
+    values,
+    pfn        = cdf_fn,
+    conf_level = if (has_ci) ci_level else 0.95,
+    method     = if (n <= 10L) "blom" else "hazen"
   )
-  layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(pts_df) |>
-    jaspGraphsNg::vl_mark_circle(size = 45, clip = TRUE) |>
-    jaspGraphsNg::vl_params(jaspGraphsNg::vl_select_points()) |>
-    jaspGraphsNg::vl_encode(
-      x       = jaspGraphsNg::vl_q("theoretical", title = "Theoretical", scale = dom01),
-      y       = jaspGraphsNg::vl_q("sample", title = "Sample", scale = dom01),
-      opacity = jaspGraphsNg::vl_cond("jasp_select", 0.85, 0.25),
-      tooltip = list(
-        jaspGraphsNg::vl_tooltip("_row_id:Q", title = "Row"),
-        jaspGraphsNg::vl_tooltip("theoretical:Q", format = ".3f", title = "Theoretical"),
-        jaspGraphsNg::vl_tooltip("sample:Q", format = ".3f", title = "Sample")
-      )
-    )
-
-  do.call(jaspGraphsNg::vl_layer, layers) |>
-    jaspGraphsNg::vl_properties(width = as.integer(width), height = as.integer(height))
+  jaspGraphsNg::jg_pp_plot(
+    theoretical = env$theoretical,
+    empirical   = env$empirical,
+    ci_lower    = if (has_ci) env$ci_lower else NULL,
+    ci_upper    = if (has_ci) env$ci_upper else NULL,
+    row_ids     = as.integer(row_ids[env$order]),
+    x_label     = "Theoretical",
+    y_label     = "Sample",
+    width       = width,
+    height      = height
+  )
 }
 
 # Stacked dotplot with optional rugs, selectable `_row_id`, and summary reference lines.
@@ -394,74 +287,44 @@
   df <- .lst_stacked_dotplot_df(values, n_bins = n_bins, row_ids = row_ids)
   y_title <- "Count"
   dot_size <- if (nrow(df) <= 50L) 75 else if (nrow(df) <= 150L) 45 else 24
+  sel <- !is.null(row_ids) && ("_row_id" %in% names(df))
 
-  if (!is.null(row_ids) && "_row_id" %in% names(df)) {
-    pts <- jaspGraphsNg::vl_chart(df) |>
+  tt <- list(
+    jaspGraphsNg::vl_tooltip("raw_x:Q", format = ".3f", title = x_label),
+    jaspGraphsNg::vl_tooltip("y:Q", title = "Stack")
+  )
+  if (sel) tt <- c(list(jaspGraphsNg::vl_tooltip("_row_id:Q", title = "Row")), tt)
+
+  pts <- if (sel) {
+    jaspGraphsNg::vl_chart(df) |>
       jaspGraphsNg::vl_mark_circle(size = dot_size, clip = TRUE) |>
       jaspGraphsNg::vl_params(jaspGraphsNg::vl_select_points()) |>
       jaspGraphsNg::vl_encode(
         x       = jaspGraphsNg::vl_q("x", title = x_label),
         y       = jaspGraphsNg::vl_q("y", title = y_title, scale = jaspGraphsNg::vl_scale(zero = TRUE)),
         opacity = jaspGraphsNg::vl_cond("jasp_select", 0.85, 0.25),
-        tooltip = list(
-          jaspGraphsNg::vl_tooltip("_row_id:Q", title = "Row"),
-          jaspGraphsNg::vl_tooltip("raw_x:Q", format = ".3f", title = x_label),
-          jaspGraphsNg::vl_tooltip("y:Q", title = "Stack")
-        )
+        tooltip = tt
       )
   } else {
-    pts <- jaspGraphsNg::vl_chart(df) |>
+    jaspGraphsNg::vl_chart(df) |>
       jaspGraphsNg::vl_mark_circle(size = dot_size, opacity = 0.82, clip = TRUE) |>
       jaspGraphsNg::vl_encode(
         x       = jaspGraphsNg::vl_q("x", title = x_label),
         y       = jaspGraphsNg::vl_q("y", title = y_title, scale = jaspGraphsNg::vl_scale(zero = TRUE)),
-        tooltip = list(
-          jaspGraphsNg::vl_tooltip("raw_x:Q", format = ".3f", title = x_label),
-          jaspGraphsNg::vl_tooltip("y:Q", title = "Stack")
-        )
+        tooltip = tt
       )
   }
 
   layers <- list(pts)
   if (isTRUE(show_rugs) && nrow(df) > 0L) {
-    rug_n <- min(nrow(df), 2000L)
-    rug_df <- data.frame(x = df$raw_x[seq_len(rug_n)], y = rep(0.0, rug_n))
-    layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(rug_df) |>
-      jaspGraphsNg::vl_mark_tick(thickness = 1.2, size = 7, opacity = 0.55, clip = TRUE) |>
-      jaspGraphsNg::vl_encode(
-        x = jaspGraphsNg::vl_q("x", title = x_label),
-        y = jaspGraphsNg::vl_q("y", title = y_title)
-      )
+    layers[[length(layers) + 1L]] <- .lst_rug_layer(df$raw_x, x_label, y_title, size = 7)
   }
 
   has_vl <- !is.null(vlines) && is.data.frame(vlines) && nrow(vlines) > 0L
   if (has_vl) {
-    pal_cols <- .lst_palette_colors(palette, n = 8L)
-    dom <- unique(as.character(vlines$label))
-    col_sc <- .lst_vl_color_scale(dom, pal_cols)
-    layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(vlines) |>
-      jaspGraphsNg::vl_mark_rule(strokeWidth = 2.0, strokeDash = c(5, 3), clip = TRUE) |>
-      jaspGraphsNg::vl_encode(
-        x       = jaspGraphsNg::vl_q("x", title = x_label),
-        color   = jaspGraphsNg::vl_n("label", title = "Summary",
-                                     legend = jaspGraphsNg::vl_legend(title = "Summary"),
-                                     scale = col_sc),
-        tooltip = list(
-          jaspGraphsNg::vl_tooltip("label:N", title = "Statistic"),
-          jaspGraphsNg::vl_tooltip("x:Q", format = ".3f", title = "Value")
-        )
-      )
+    col_vl <- .lst_color_enc("label", vlines$label, title = "Summary", palette = palette)
+    layers[[length(layers) + 1L]] <- .lst_vlines_layer(vlines, x_label, col_vl)
   }
 
-  if (length(layers) == 1L) {
-    return(pts |> jaspGraphsNg::vl_properties(width = as.integer(width), height = as.integer(height)))
-  }
-  spec <- do.call(jaspGraphsNg::vl_layer, layers) |>
-    jaspGraphsNg::vl_properties(width = as.integer(width), height = as.integer(height))
-  if (has_vl) {
-    spec <- spec |>
-      jaspGraphsNg::vl_resolve_scale(color = "shared") |>
-      jaspGraphsNg::vl_resolve_legend(color = "shared")
-  }
-  spec
+  .lst_finalize_layers(layers, width = width, height = height, shared_color = has_vl)
 }

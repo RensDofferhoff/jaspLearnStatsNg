@@ -3,49 +3,21 @@
 
 `%||%` <- function(a, b) if (is.null(a)) b else a
 
-# Wrap any helper that could open a graphics device so zero `Rplots.pdf` files leak.
-.lst_with_null_device <- function(expr) {
-  grDevices::pdf(NULL)
-  on.exit(grDevices::dev.off(), add = TRUE)
-  force(expr)
-}
-
 .lst_null_or_empty <- function(x) {
   is.null(x) || length(x) == 0L || (is.character(x) && all(is.na(x) | !nzchar(trimws(x))))
 }
 
-# For hybrid `input_mode = "multi"` analyses: returns first dataset or NULL when 0-input.
-.lst_first_dataset <- function(datasets) {
-  if (is.list(datasets) && length(datasets) > 0L) {
-    ds <- datasets[[1L]]
-    if (inherits(ds, "jasp_dataset")) return(ds)
-  }
-  NULL
-}
-
-# Project ONLY `col` via Arrow projection, return finite numeric values, row_ids, and D11-decoded label.
-.lst_extract_numeric <- function(data, col) {
-  if (is.null(data) || .lst_null_or_empty(col)) {
-    return(list(values = numeric(0), row_ids = integer(0), label = ""))
-  }
-  col_name <- as.character(col)[1L]
-  if (!(col_name %in% data$columns)) {
-    return(list(values = numeric(0), row_ids = integer(0), label = jaspNg::jasp_decode(col_name)))
-  }
-  sub <- data$select(col_name)
-  lbl <- sub$display_name(col_name)
-  df <- sub$to_data_frame(include_row_id = TRUE)
+# Extract finite numeric values (and optional `__row_id`) from a projected `jasp_dataset_view`.
+.lst_view_finite_numeric <- function(view, col, include_row_id = FALSE) {
+  df <- view$to_data_frame(include_row_id = isTRUE(include_row_id))
   if (nrow(df) == 0L) {
-    return(list(values = numeric(0), row_ids = integer(0), label = lbl))
+    return(if (isTRUE(include_row_id)) list(values = numeric(0), row_ids = integer(0)) else numeric(0))
   }
-  vals_raw <- jaspNg::jasp_to_numeric(df[[col_name]])
-  rids_raw <- as.integer(df[["__row_id"]])
-  keep <- is.finite(vals_raw)
-  list(
-    values  = as.numeric(vals_raw[keep]),
-    row_ids = rids_raw[keep],
-    label   = lbl
-  )
+  vals <- jaspNg::jasp_to_numeric(df[[col]])
+  keep <- is.finite(vals)
+  vals <- as.numeric(vals[keep])
+  if (!isTRUE(include_row_id)) return(vals)
+  list(values = vals, row_ids = as.integer(df[["__row_id"]][keep]))
 }
 
 # Resolve Classic QML RadioButtonGroup payloads where either the group holds a choice string
@@ -55,12 +27,8 @@
       nzchar(group_val[1L]) && (group_val[1L] %in% choices)) {
     return(group_val[1L])
   }
-  if (length(flag_values) > 0L) {
-    for (nm in names(flag_values)) {
-      if (isTRUE(flag_values[[nm]]) && (nm %in% choices)) {
-        return(nm)
-      }
-    }
+  for (nm in names(flag_values)) {
+    if (isTRUE(flag_values[[nm]]) && (nm %in% choices)) return(nm)
   }
   default
 }
@@ -70,9 +38,7 @@
   n <- as.integer(n)
   if (n <= 0L) return(numeric(0))
   delta <- alpha / sqrt(1.0 + alpha * alpha)
-  u0 <- stats::rnorm(n)
-  v <- stats::rnorm(n)
-  z <- delta * abs(u0) + sqrt(max(0.0, 1.0 - delta * delta)) * v
+  z <- delta * abs(stats::rnorm(n)) + sqrt(max(0.0, 1.0 - delta * delta)) * stats::rnorm(n)
   as.numeric(xi + omega * z)
 }
 
@@ -87,66 +53,99 @@
 .lst_scaled_skew_normal <- function(n, xi = 0.0, omega = 1.0, alpha = 0.0) {
   y <- .lst_rsn(n, xi = xi, omega = omega, alpha = alpha)
   if (length(y) < 2L) return(y)
-  s <- jaspStatsNg::js_safe_std(y)
-  m <- jaspStatsNg::js_safe_mean(y)
-  if (!is.finite(s) || s <= 0.0) return(rep(xi, length(y)))
-  as.numeric(xi + omega * (y - m) / s)
+  ms <- jaspStatsNg::js_safe_mean_and_std(y)
+  if (!is.finite(ms$sd) || ms$sd <= 0.0) return(rep(xi, length(y)))
+  as.numeric(xi + omega * (y - ms$mean) / ms$sd)
 }
 
 # Safe sample display window [from, to] inside 1..max_samples.
 .lst_sample_window <- function(type, max_samples, single_val = 7L, start_val = 1L, stop_val = 7L) {
   max_samples <- max(1L, as.integer(max_samples))
-  single_val <- max(1L, min(max_samples, as.integer(single_val)))
-  start_val <- max(1L, min(max_samples, as.integer(start_val)))
-  stop_val <- max(1L, min(max_samples, as.integer(stop_val)))
+  clamp <- function(v) max(1L, min(max_samples, as.integer(v)))
+  single_val <- clamp(single_val)
+  start_val <- clamp(start_val)
+  stop_val <- clamp(stop_val)
   if (identical(type, "first")) {
-    from <- 1L
-    to <- single_val
+    c(from = 1L, to = single_val)
   } else if (identical(type, "last")) {
-    from <- max(1L, max_samples - single_val + 1L)
-    to <- max_samples
+    c(from = max(1L, max_samples - single_val + 1L), to = max_samples)
   } else if (identical(type, "range")) {
-    from <- min(start_val, stop_val)
-    to <- max(start_val, stop_val)
+    c(from = min(start_val, stop_val), to = max(start_val, stop_val))
   } else {
-    from <- 1L
-    to <- max_samples
+    c(from = 1L, to = max_samples)
   }
-  c(from = as.integer(from), to = as.integer(to))
 }
 
-# Resolve JASP discrete palette colors (handles Classic "colorblind3" alias).
-.lst_palette_colors <- function(palette = "colorblind", n = 8L) {
-  pal <- as.character(palette %||% "colorblind")[1L]
-  if (identical(pal, "colorblind3")) pal <- "colorblindalt"
-  cols <- tryCatch(
-    jaspGraphsNg::jg_resolve_discrete_palette(pal, n = as.integer(n)),
-    error = function(e) jaspGraphsNg::jg_palette("colorblind", n = as.integer(n))
-  )
-  as.character(cols)
+# Exact analytic Beta(shape1, shape2) HPD credible interval via pure-stats 1D optimization
+# (bit-for-bit parity with `HDInterval::hdi(stats::qbeta, credMass = cred_mass, ...)`).
+.lst_beta_hpd <- function(shape1, shape2, cred_mass = 0.95, tol = 1e-8) {
+  tryCatch({
+    opt <- stats::optimize(
+      function(p) stats::qbeta(cred_mass + p, shape1 = shape1, shape2 = shape2) -
+                  stats::qbeta(p, shape1 = shape1, shape2 = shape2),
+      c(0.0, 1.0 - cred_mass),
+      tol = tol
+    )
+    p0 <- opt$minimum
+    c(
+      stats::qbeta(p0, shape1 = shape1, shape2 = shape2),
+      stats::qbeta(cred_mass + p0, shape1 = shape1, shape2 = shape2)
+    )
+  }, error = function(e) {
+    a <- (1.0 - cred_mass) / 2.0
+    stats::qbeta(c(a, 1.0 - a), shape1 = shape1, shape2 = shape2)
+  })
 }
 
-# Pre-binned histogram bin edges (uses jaspGraphsNg with constant-vector fallback).
-.lst_histogram_edges <- function(x, bin_width_type = "sturges", manual_bins = 30L, use_pretty = TRUE) {
-  xv <- as.numeric(x)
-  xv <- xv[is.finite(xv)]
-  if (length(xv) == 0L) return(c(-0.5, 0.5))
-  rng <- range(xv)
-  if (rng[1L] == rng[2L]) {
-    pad <- if (rng[1L] == 0.0) 0.5 else abs(rng[1L]) * 0.1
-    return(c(rng[1L] - pad, rng[2L] + pad))
+# Pure base-R device-free histogram binning backed by `jaspGraphsNg::jg_histogram_bin_edges()`.
+.lst_hist_df <- function(x,
+                         edges = NULL,
+                         bin_width_type = "sturges",
+                         manual_bins = 30L,
+                         use_pretty = TRUE,
+                         mode = c("count", "density", "rel_freq"),
+                         right = FALSE) {
+  mode <- match.arg(mode)
+  arr <- as.numeric(x)
+  arr <- arr[is.finite(arr)]
+  if (length(arr) == 0L) stop("Cannot build histogram from empty values.", call. = FALSE)
+
+  if (is.null(edges)) {
+    if (identical(tolower(as.character(bin_width_type)[1L]), "manual") && as.integer(manual_bins) < 3L) {
+      rng <- range(arr)
+      edges <- if (rng[1L] == rng[2L]) {
+        pad <- if (rng[1L] == 0.0) 0.5 else abs(rng[1L]) * 0.1
+        c(rng[1L] - pad, rng[2L] + pad)
+      } else {
+        seq(rng[1L], rng[2L], length.out = max(1L, as.integer(manual_bins)) + 1L)
+      }
+    } else {
+      edges <- jaspGraphsNg::jg_histogram_bin_edges(
+        arr,
+        bin_width_type = bin_width_type,
+        manual_bins    = max(1L, min(10000L, as.integer(manual_bins))),
+        use_pretty     = isTRUE(use_pretty)
+      )$edges
+    }
   }
-  res <- jaspGraphsNg::jg_histogram_bin_edges(
-    xv,
-    bin_width_type = bin_width_type,
-    manual_bins    = max(1L, min(10000L, as.integer(manual_bins))),
-    use_pretty     = isTRUE(use_pretty)
+  edges <- as.numeric(edges)
+  k <- length(edges) - 1L
+  idx <- findInterval(arr, edges, rightmost.closed = TRUE, all.inside = TRUE, left.open = isTRUE(right))
+  counts <- tabulate(idx, nbins = k)
+  widths <- pmax(diff(edges), 1e-12)
+  n <- length(arr)
+  y_vals <- switch(
+    mode,
+    count    = as.numeric(counts),
+    density  = as.numeric(counts) / (n * widths),
+    rel_freq = as.numeric(counts) / n
   )
-  edges <- if (is.list(res) && !is.null(res$edges)) as.numeric(res$edges) else as.numeric(res)
-  if (length(edges) < 2L || any(!is.finite(edges))) {
-    edges <- seq(rng[1L], rng[2L], length.out = max(2L, min(31L, as.integer(manual_bins) + 1L)))
-  }
-  edges
+  data.frame(
+    bin_start = edges[-length(edges)],
+    bin_end   = edges[-1L],
+    count     = as.integer(counts),
+    y         = y_vals
+  )
 }
 
 # Stacked integer y-positions for theme-free VL6 dotplots (supports `_row_id` brushing).
@@ -166,8 +165,7 @@
   } else {
     eff_bins <- max(5L, min(60L, as.integer(n_bins)))
     edges <- seq(lo, hi, length.out = eff_bins + 1L)
-    bin_idx <- findInterval(arr, edges, rightmost.closed = TRUE, all.inside = TRUE)
-    bin_idx <- pmax(1L, pmin(eff_bins, bin_idx))
+    bin_idx <- pmax(1L, pmin(eff_bins, findInterval(arr, edges, rightmost.closed = TRUE, all.inside = TRUE)))
     centers <- 0.5 * (edges[-length(edges)] + edges[-1L])
   }
   ord <- order(arr, method = "radix")
@@ -175,9 +173,7 @@
   x_out <- numeric(n)
   raw_out <- numeric(n)
   y_out <- integer(n)
-  idx_out <- integer(n)
   rid_out <- if (!is.null(row_ids)) integer(n) else NULL
-
   for (pos in seq_len(n)) {
     oi <- ord[pos]
     b <- bin_idx[oi]
@@ -185,10 +181,9 @@
     x_out[pos] <- centers[b]
     raw_out[pos] <- arr[oi]
     y_out[pos] <- counts[b]
-    idx_out[pos] <- oi
     if (!is.null(rid_out)) rid_out[pos] <- as.integer(row_ids[oi])
   }
-  out <- data.frame(x = x_out, raw_x = raw_out, y = y_out, idx = idx_out)
+  out <- data.frame(x = x_out, raw_x = raw_out, y = y_out, idx = ord)
   if (!is.null(rid_out)) out[["_row_id"]] <- rid_out
   out
 }
@@ -233,7 +228,6 @@
 .lst_cvm_simple_cdf <- function(x) {
   if (!is.finite(x) || x <= 0.0) return(0.0)
   if (x >= 10.0) return(1.0)
-  # Series expansion of Anderson & Darling (1952) / Csorgo & Faraway (1996)
   total <- 0.0
   for (j in 0L:8L) {
     coef_j <- exp(lgamma(j + 0.5) - lgamma(0.5) - lfactorial(j))
@@ -242,8 +236,7 @@
     term <- coef_j * sqrt(4.0 * j + 1.0) * exp(-arg) * besselK(arg, nu = 0.25)
     if (is.finite(term)) total <- total + term
   }
-  val <- total / (pi^(1.5) * sqrt(x))
-  max(0.0, min(1.0, val))
+  max(0.0, min(1.0, total / (pi^(1.5) * sqrt(x))))
 }
 
 .lst_cvm_simple_u <- function(u) {
@@ -252,28 +245,38 @@
   if (n < 2L || any(!is.finite(u))) return(c(statistic = NaN, p.value = NaN))
   i <- seq_len(n)
   w2 <- 1.0 / (12.0 * n) + sum((u - (2.0 * i - 1.0) / (2.0 * n))^2)
-  # Finite-sample correction (Csorgo & Faraway, 1996)
-  pval <- 1.0 - .lst_cvm_simple_cdf(w2)
-  c(statistic = as.numeric(w2), p.value = max(0.0, min(1.0, as.numeric(pval))))
+  c(statistic = as.numeric(w2), p.value = max(0.0, min(1.0, 1.0 - .lst_cvm_simple_cdf(w2))))
 }
 
 .lst_ad_simple_z <- function(z) {
   n <- length(z)
   if (n < 2L || any(!is.finite(z))) return(c(statistic = NaN, p.value = NaN))
   zs <- sort(as.numeric(z))
-  lp1 <- stats::pnorm(zs, log.p = TRUE)
-  lp2 <- stats::pnorm(zs, lower.tail = FALSE, log.p = TRUE)
   i <- seq_len(n)
-  h <- (2.0 * i - 1.0) * (lp1 + rev(lp2))
-  a2 <- -n - mean(h)
+  a2 <- -n - mean((2.0 * i - 1.0) * (stats::pnorm(zs, log.p = TRUE) + rev(stats::pnorm(zs, lower.tail = FALSE, log.p = TRUE))))
   if (!is.finite(a2)) return(c(statistic = Inf, p.value = 0.0))
   cdf <- .lst_ad_errfix(n, .lst_ad_inf(a2))
   c(statistic = as.numeric(a2), p.value = max(0.0, min(1.0, 1.0 - cdf)))
 }
 
-.lst_shapiro_wilk <- function(x) {
-  res <- jaspStatsNg::js_shapiro_safe(x)
-  c(statistic = as.numeric(res$statistic), p.value = as.numeric(res$p.value))
+# Braun (1980) deterministic group-split small-sample GOF combination (n <= 7).
+.lst_braun_split <- function(vals, simple_fn) {
+  n <- length(vals)
+  if (n <= 4L) return(simple_fn(vals))
+  m <- max(1L, as.integer(round(sqrt(n))))
+  groups <- jaspNg::jasp_with_seed(1L, sample((seq_len(n) - 1L) %% m))
+  s_vec <- numeric(0)
+  p_vec <- numeric(0)
+  for (g in seq.int(0L, m - 1L)) {
+    vg <- vals[groups == g]
+    if (length(vg) < 2L) next
+    res_g <- simple_fn(vg)
+    s_vec <- c(s_vec, res_g[["statistic"]])
+    p_vec <- c(p_vec, res_g[["p.value"]])
+  }
+  if (length(s_vec) == 0L) return(simple_fn(vals))
+  p_comb <- 1.0 - (1.0 - min(p_vec))^length(p_vec)
+  c(statistic = max(s_vec), p.value = max(0.0, min(1.0, p_comb)))
 }
 
 .lst_shapiro_francia <- function(x) {
@@ -283,19 +286,14 @@
   if (n < 5L || n > 5000L || all(arr == arr[1L])) {
     return(c(statistic = NaN, p.value = NaN))
   }
-  sc <- max(abs(arr))
-  if (!is.finite(sc) || sc == 0.0) return(c(statistic = NaN, p.value = NaN))
-  if (sc >= 1e100 || sc <= 1e-100) arr <- arr / sc
-  xs <- sort(arr)
-  y <- stats::qnorm((seq_len(n) - 0.375) / (n + 0.25))
-  r <- stats::cor(xs, y)
+  y <- stats::qnorm(jaspStatsNg::js_plotting_positions(n, method = "blom"))
+  r <- jaspStatsNg::js_safe_cor(sort(arr), y)
   w <- r * r
   u <- log(n)
   v <- log(u)
   mu <- -1.2725 + 1.0521 * (v - u)
   sig <- 1.0308 - 0.26758 * (v + 2.0 / u)
-  z <- (log(max(1.0 - w, 1e-16)) - mu) / sig
-  pval <- stats::pnorm(z, lower.tail = FALSE)
+  pval <- stats::pnorm((log(max(1.0 - w, 1e-16)) - mu) / sig, lower.tail = FALSE)
   c(statistic = as.numeric(w), p.value = max(0.0, min(1.0, as.numeric(pval))))
 }
 
@@ -306,38 +304,26 @@
   if (n < 5L || all(arr == arr[1L])) return(c(statistic = NaN, p.value = NaN))
   ms <- jaspStatsNg::js_safe_mean_and_std(arr)
   if (!is.finite(ms$sd) || ms$sd <= 0.0) return(c(statistic = NaN, p.value = NaN))
-  z <- sort((arr - ms$mean) / ms$sd)
-  p <- stats::pnorm(z)
-  d_plus <- max(seq_len(n) / n - p)
-  d_minus <- max(p - (seq_len(n) - 1L) / n)
-  d_stat <- max(d_plus, d_minus)
-
-  if (n > 100L) {
-    kd <- d_stat * ((n / 100.0)^0.49)
-    nd <- 100.0
-  } else {
-    kd <- d_stat
-    nd <- as.numeric(n)
-  }
+  p <- stats::pnorm(sort((arr - ms$mean) / ms$sd))
+  d_stat <- max(max(seq_len(n) / n - p), max(p - (seq_len(n) - 1L) / n))
+  kd <- if (n > 100L) d_stat * ((n / 100.0)^0.49) else d_stat
+  nd <- if (n > 100L) 100.0 else as.numeric(n)
   pval <- exp(
-    -7.01256 * kd^2 * (nd + 2.78019) +
-      2.99587 * kd * sqrt(nd + 2.78019) -
-      0.122119 +
-      0.974598 / sqrt(nd) +
-      1.67997 / nd
+    -7.01256 * kd^2 * (nd + 2.78019) + 2.99587 * kd * sqrt(nd + 2.78019) -
+      0.122119 + 0.974598 / sqrt(nd) + 1.67997 / nd
   )
   if (pval > 0.1) {
     kk <- (sqrt(n) - 0.01 + 0.85 / sqrt(n)) * d_stat
-    if (kk <= 0.302) {
-      pval <- 1.0
+    pval <- if (kk <= 0.302) {
+      1.0
     } else if (kk <= 0.5) {
-      pval <- 2.76773 - 19.828315 * kk + 80.709644 * kk^2 - 138.55152 * kk^3 + 81.218052 * kk^4
+      2.76773 - 19.828315 * kk + 80.709644 * kk^2 - 138.55152 * kk^3 + 81.218052 * kk^4
     } else if (kk <= 0.9) {
-      pval <- -4.901232 + 40.662806 * kk - 97.490286 * kk^2 + 94.029866 * kk^3 - 32.355711 * kk^4
+      -4.901232 + 40.662806 * kk - 97.490286 * kk^2 + 94.029866 * kk^3 - 32.355711 * kk^4
     } else if (kk <= 1.31) {
-      pval <- 6.198765 - 19.558097 * kk + 23.186922 * kk^2 - 12.234627 * kk^3 + 2.423045 * kk^4
+      6.198765 - 19.558097 * kk + 23.186922 * kk^2 - 12.234627 * kk^3 + 2.423045 * kk^4
     } else {
-      pval <- 0.0
+      0.0
     }
   }
   c(statistic = as.numeric(d_stat), p.value = max(0.0, min(1.0, as.numeric(pval))))
@@ -354,27 +340,9 @@
   if (n <= 7L) {
     loc <- if (!is.null(mu_est) && is.finite(mu_est)) mu_est else ms$mean
     sc <- if (!is.null(sd_est) && is.finite(sd_est) && sd_est > 0.0) sd_est else ms$sd
-    u <- stats::pnorm((arr - loc) / sc)
-    if (n <= 4L) return(.lst_cvm_simple_u(u))
-    # Braun (1980) deterministic group split
-    m <- max(1L, as.integer(round(sqrt(n))))
-    groups <- jaspNg::jasp_with_seed(1L, sample((seq_len(n) - 1L) %% m))
-    s_vec <- numeric(0)
-    p_vec <- numeric(0)
-    for (g in seq.int(0L, m - 1L)) {
-      ug <- u[groups == g]
-      if (length(ug) < 2L) next
-      res_g <- .lst_cvm_simple_u(ug)
-      s_vec <- c(s_vec, res_g[["statistic"]])
-      p_vec <- c(p_vec, res_g[["p.value"]])
-    }
-    if (length(s_vec) == 0L) return(.lst_cvm_simple_u(u))
-    p_comb <- 1.0 - (1.0 - min(p_vec))^length(p_vec)
-    return(c(statistic = max(s_vec), p.value = max(0.0, min(1.0, p_comb))))
+    return(.lst_braun_split(stats::pnorm((arr - loc) / sc), .lst_cvm_simple_u))
   }
-
-  z <- sort((arr - ms$mean) / ms$sd)
-  p <- stats::pnorm(z)
+  p <- stats::pnorm(sort((arr - ms$mean) / ms$sd))
   i <- seq_len(n)
   w <- 1.0 / (12.0 * n) + sum((p - (2.0 * i - 1.0) / (2.0 * n))^2)
   ww <- (1.0 + 0.5 / n) * w
@@ -403,30 +371,11 @@
   if (n <= 7L) {
     loc <- if (!is.null(mu_est) && is.finite(mu_est)) mu_est else ms$mean
     sc <- if (!is.null(sd_est) && is.finite(sd_est) && sd_est > 0.0) sd_est else ms$sd
-    z_raw <- (arr - loc) / sc
-    if (n <= 4L) return(.lst_ad_simple_z(z_raw))
-    m <- max(1L, as.integer(round(sqrt(n))))
-    groups <- jaspNg::jasp_with_seed(1L, sample((seq_len(n) - 1L) %% m))
-    s_vec <- numeric(0)
-    p_vec <- numeric(0)
-    for (g in seq.int(0L, m - 1L)) {
-      zg <- z_raw[groups == g]
-      if (length(zg) < 2L) next
-      res_g <- .lst_ad_simple_z(zg)
-      s_vec <- c(s_vec, res_g[["statistic"]])
-      p_vec <- c(p_vec, res_g[["p.value"]])
-    }
-    if (length(s_vec) == 0L) return(.lst_ad_simple_z(z_raw))
-    p_comb <- 1.0 - (1.0 - min(p_vec))^length(p_vec)
-    return(c(statistic = max(s_vec), p.value = max(0.0, min(1.0, p_comb))))
+    return(.lst_braun_split((arr - loc) / sc, .lst_ad_simple_z))
   }
-
   z <- sort((arr - ms$mean) / ms$sd)
-  lp1 <- stats::pnorm(z, log.p = TRUE)
-  lp2 <- stats::pnorm(z, lower.tail = FALSE, log.p = TRUE)
   i <- seq_len(n)
-  h <- (2.0 * i - 1.0) * (lp1 + rev(lp2))
-  a2 <- -n - mean(h)
+  a2 <- -n - mean((2.0 * i - 1.0) * (stats::pnorm(z, log.p = TRUE) + rev(stats::pnorm(z, lower.tail = FALSE, log.p = TRUE))))
   aa <- (1.0 + 0.75 / n + 2.25 / (n * n)) * a2
   pval <- if (aa < 0.2) {
     1.0 - exp(-13.436 + 101.14 * aa - 223.73 * aa^2)
@@ -460,14 +409,8 @@
 .lst_phi_ci <- function(f00, f01, f10, f11, ci_level = 0.95) {
   n <- f00 + f01 + f10 + f11
   if (!is.finite(n) || n <= 0.0) return(c(phi = NaN, lower = NaN, upper = NaN))
-  p00 <- f00 / n
-  p01 <- f01 / n
-  p10 <- f10 / n
-  p11 <- f11 / n
-  p0x <- (f00 + f01) / n
-  p1x <- (f10 + f11) / n
-  px0 <- (f00 + f10) / n
-  px1 <- (f01 + f11) / n
+  p00 <- f00 / n; p01 <- f01 / n; p10 <- f10 / n; p11 <- f11 / n
+  p0x <- p00 + p01; p1x <- p10 + p11; px0 <- p00 + p10; px1 <- p01 + p11
   denom <- sqrt(max(0.0, p1x * p0x * px1 * px0))
   if (!is.finite(denom) || denom <= 0.0) return(c(phi = NaN, lower = NaN, upper = NaN))
   phi <- (p11 * p00 - p10 * p01) / denom
@@ -476,10 +419,6 @@
   v3 <- (p0x - p1x) * (px0 - px1) / denom
   v4 <- (0.75 * phi^2) * (((p0x - p1x)^2) / (p0x * p1x) + ((px0 - px1)^2) / (px0 * px1))
   se <- sqrt(max(0.0, (v1 + v2 * v3 + v4) / n))
-  z <- stats::qnorm(1.0 - (1.0 - ci_level) / 2.0)
-  c(
-    phi   = as.numeric(phi),
-    lower = max(-1.0, as.numeric(phi - z * se)),
-    upper = min(1.0, as.numeric(phi + z * se))
-  )
+  ci <- jaspStatsNg::js_z_ci(phi, se, ci_level = ci_level)
+  c(phi = as.numeric(phi), lower = max(-1.0, ci[1L]), upper = min(1.0, ci[2L]))
 }

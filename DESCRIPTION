@@ -7,26 +7,23 @@ Description: Complete R Next-Generation port of jaspLearnStats (Normal and
     Binomial Distributions, Central Limit Theorem, Standard Error, Descriptive
     Statistics, Sample Variability, P Values, Confidence Intervals, Effect
     Sizes, and Statistical Test Decision Tree) powered by Classic R statistical
-    engines (stats, extraDistr, HDInterval, metafor, psych, igraph, tidyr,
-    jaspStatsNg) with automatic content-addressed step caching, hybrid zero-input
-    and D11-encoded dataset support, and interactive theme-free Vega-Lite v6
-    jaspGraphsNg visualizations.
+    engines (stats, extraDistr, metafor, psych, igraph, jaspStatsNg) with
+    automatic content-addressed step caching, hybrid zero-input and D11-encoded
+    dataset support, and interactive theme-free Vega-Lite v6 jaspGraphsNg
+    visualizations.
 License: GPL (>= 2)
 Encoding: UTF-8
 Imports:
     extraDistr,
-    grDevices,
-    HDInterval,
     igraph,
     jaspGraphsNg,
     jaspNg,
     jaspStatsNg,
     metafor,
     psych,
-    stats,
-    tidyr,
-    utils
+    stats
 Suggests:
+    HDInterval,
     jsonlite,
     testthat
 Config/testthat/edition: 3

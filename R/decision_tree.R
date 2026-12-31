@@ -1,37 +1,37 @@
 # Statistical Test Decision Tree (`LSTdecisionTree`).
-# Pure 0-input analysis (`input_mode = "none"`) powered by `igraph` + `tidyr`
-# with native Vega-Lite v6 node+edge+box+label graph visualization via `jaspGraphsNg`.
+# Pure 0-input analysis (`input_mode = "none"`) powered by `igraph`
+# with native Vega-Lite v6 node+edge+label graph visualization via `jaspGraphsNg`.
 
 # ── Option Schema ────────────────────────────────────────────────────────────
 
 LSTDecisionTreeOptions <- jaspNg::jasp_options(
-  n_outcome_variables    = jaspNg::opt_enum(c("nOutcomeOne", "nOutcomeMany"), default = "nOutcomeOne"),
-  opt_n_outcome_one      = jaspNg::opt_bool(default = FALSE, alias = "nOutcomeOne"),
-  opt_n_outcome_many     = jaspNg::opt_bool(default = FALSE, alias = "nOutcomeMany"),
-  type_outcome_variables = jaspNg::opt_enum(c("typeOutcomeCont", "typeOutcomeCat"), default = "typeOutcomeCont"),
-  opt_type_outcome_cont  = jaspNg::opt_bool(default = FALSE, alias = "typeOutcomeCont"),
-  opt_type_outcome_cat   = jaspNg::opt_bool(default = FALSE, alias = "typeOutcomeCat"),
-  n_predictor            = jaspNg::opt_enum(c("onePredictor", "twoPlusPredictors"), default = "onePredictor"),
-  opt_one_predictor      = jaspNg::opt_bool(default = FALSE, alias = "onePredictor"),
+  n_outcome_variables     = jaspNg::opt_enum(c("nOutcomeOne", "nOutcomeMany"), default = "nOutcomeOne"),
+  opt_n_outcome_one       = jaspNg::opt_bool(default = FALSE, alias = "nOutcomeOne"),
+  opt_n_outcome_many      = jaspNg::opt_bool(default = FALSE, alias = "nOutcomeMany"),
+  type_outcome_variables  = jaspNg::opt_enum(c("typeOutcomeCont", "typeOutcomeCat"), default = "typeOutcomeCont"),
+  opt_type_outcome_cont   = jaspNg::opt_bool(default = FALSE, alias = "typeOutcomeCont"),
+  opt_type_outcome_cat    = jaspNg::opt_bool(default = FALSE, alias = "typeOutcomeCat"),
+  n_predictor             = jaspNg::opt_enum(c("onePredictor", "twoPlusPredictors"), default = "onePredictor"),
+  opt_one_predictor       = jaspNg::opt_bool(default = FALSE, alias = "onePredictor"),
   opt_two_plus_predictors = jaspNg::opt_bool(default = FALSE, alias = "twoPlusPredictors"),
-  type_predictor         = jaspNg::opt_enum(c("typePredictorCont", "typePredictorCat", "typePredictorBoth"), default = "typePredictorCat"),
+  type_predictor          = jaspNg::opt_enum(c("typePredictorCont", "typePredictorCat", "typePredictorBoth"), default = "typePredictorCat"),
   opt_type_predictor_cont = jaspNg::opt_bool(default = FALSE, alias = "typePredictorCont"),
-  opt_type_predictor_cat = jaspNg::opt_bool(default = FALSE, alias = "typePredictorCat"),
+  opt_type_predictor_cat  = jaspNg::opt_bool(default = FALSE, alias = "typePredictorCat"),
   opt_type_predictor_both = jaspNg::opt_bool(default = FALSE, alias = "typePredictorBoth"),
-  n_cat_predictor        = jaspNg::opt_enum(c("nCatPredictorTwo", "nCatPredictorTwoPlus"), default = "nCatPredictorTwo"),
-  opt_n_cat_two          = jaspNg::opt_bool(default = FALSE, alias = "nCatPredictorTwo"),
-  opt_n_cat_two_plus     = jaspNg::opt_bool(default = FALSE, alias = "nCatPredictorTwoPlus"),
-  # Note: in Classic QML, RadioButtonGroup and its "Same" RadioButton both have name "repCatPredictor"
-  rep_cat_predictor      = jaspNg::opt_any(default = "noRepCatPredictor", alias = "repCatPredictor"),
-  opt_no_rep_cat         = jaspNg::opt_bool(default = FALSE, alias = "noRepCatPredictor"),
-  opt_mixed_rep_cat      = jaspNg::opt_bool(default = FALSE, alias = "mixedRepCatPredictor"),
-  parametric_test        = jaspNg::opt_enum(c("parametric", "nonparametric"), default = "parametric"),
-  opt_parametric         = jaspNg::opt_bool(default = FALSE, alias = "parametric"),
-  opt_nonparametric      = jaspNg::opt_bool(default = FALSE, alias = "nonparametric"),
-  display_full_tree      = jaspNg::opt_bool(default = TRUE)
+  n_cat_predictor         = jaspNg::opt_enum(c("nCatPredictorTwo", "nCatPredictorTwoPlus"), default = "nCatPredictorTwo"),
+  opt_n_cat_two           = jaspNg::opt_bool(default = FALSE, alias = "nCatPredictorTwo"),
+  opt_n_cat_two_plus      = jaspNg::opt_bool(default = FALSE, alias = "nCatPredictorTwoPlus"),
+  # Classic QML shares name "repCatPredictor" between RadioButtonGroup and its "Same" RadioButton
+  rep_cat_predictor       = jaspNg::opt_any(default = "noRepCatPredictor", alias = "repCatPredictor"),
+  opt_no_rep_cat          = jaspNg::opt_bool(default = FALSE, alias = "noRepCatPredictor"),
+  opt_mixed_rep_cat       = jaspNg::opt_bool(default = FALSE, alias = "mixedRepCatPredictor"),
+  parametric_test         = jaspNg::opt_enum(c("parametric", "nonparametric"), default = "parametric"),
+  opt_parametric          = jaspNg::opt_bool(default = FALSE, alias = "parametric"),
+  opt_nonparametric       = jaspNg::opt_bool(default = FALSE, alias = "nonparametric"),
+  display_full_tree       = jaspNg::opt_bool(default = TRUE)
 )
 
-# ── Cached igraph + tidyr Tree Layout Step ───────────────────────────────────
+# ── Cached igraph Tree Layout Step ───────────────────────────────────────────
 
 .dt_nonparam_map <- c(
   "Pearson correlation or regression"                    = "Bootstrap correlation/regression, Spearman correlation, Kendall's tau",
@@ -67,14 +67,11 @@ LSTDecisionTreeOptions <- jaspNg::jasp_options(
 )
 
 .dt_clean_label <- function(s) {
-  s <- gsub("[[:digit:]]+$", "", s)
-  s <- gsub("\\s*\n\\s*", " ", s)
-  s <- gsub("\\s+", " ", s)
-  trimws(s)
+  trimws(gsub("\\s+", " ", gsub("\\s*\n\\s*", " ", gsub("[[:digit:]]+$", "", s))))
 }
 
 .step_decision_tree_layout <- jaspNg::jasp_step(cache = "auto") %jasp% function(version = 1L) {
-  # Exact Classic `LSTdecisionTree.R` directed tree topology via `igraph` + `tidyr`
+  # Exact Classic `LSTdecisionTree.R` directed tree topology via `igraph`
   decision_df <- data.frame(
     from = c(
       "One", "One", "Two or more", "Continuous", "Continuous", "Categorical", "Categorical",
@@ -88,16 +85,7 @@ LSTDecisionTreeOptions <- jaspNg::jasp_options(
       "NULL13", "NULL14", "NULL15", "Same", "Different", "Same2", "Different2", "NULL16",
       "Same3", "Different3", "Both4", "NULL17", "NULL18", "Different4", "NULL19", "Different5",
       "Different6", "NULL20", "NULL21", "NULL22",
-      "Pearson correlation or regression",
-      "Dependent t-test",
-      "Independent t-test or Point-biserial correlation",
-      "One-way repeated measures ANOVA",
-      "One-way independent ANOVA",
-      "Multiple regression",
-      "Factorial repeated measures ANOVA",
-      "Independent factorial ANOVA / multiple regression",
-      "Factorial mixed ANOVA",
-      "Multiple regression / ANCOVA"
+      names(.dt_nonparam_map)
     ),
     to = c(
       "Continuous", "Categorical", "Continuous2", "One2", "Two or more2", "One3", "Two or more3",
@@ -107,16 +95,7 @@ LSTDecisionTreeOptions <- jaspNg::jasp_options(
       "NULL6", "NULL7", "NULL8", "NULL9", "NULL10", "NULL11", "NULL12", "NULL13", "NULL14", "NULL15",
       "Same", "Different", "Same2", "Different2", "NULL16", "Same3", "Different3", "Both4", "NULL17",
       "NULL18", "Different4", "NULL19", "Different5", "Different6", "NULL20", "NULL21", "NULL22",
-      "Pearson correlation or regression",
-      "Dependent t-test",
-      "Independent t-test or Point-biserial correlation",
-      "One-way repeated measures ANOVA",
-      "One-way independent ANOVA",
-      "Multiple regression",
-      "Factorial repeated measures ANOVA",
-      "Independent factorial ANOVA / multiple regression",
-      "Factorial mixed ANOVA",
-      "Multiple regression / ANCOVA",
+      names(.dt_nonparam_map),
       "Logistic regression or biserial/point-biserial correlation",
       "Pearson chi-square or likelihood ratio",
       "Logistic regression",
@@ -125,38 +104,22 @@ LSTDecisionTreeOptions <- jaspNg::jasp_options(
       "MANOVA",
       "Factorial MANOVA",
       "MANCOVA",
-      "Bootstrap correlation/regression, Spearman correlation, Kendall's tau",
-      "Bootstrapped t-test or Wilcoxon matched-pairs test",
-      "Bootstrapped t-test or Mann-Whitney Test",
-      "Bootstrapped ANOVA or Friedman's ANOVA",
-      "Robust ANOVA or Kruskal-Wallis test",
-      "Bootstrapped multiple regression",
-      "Robust factorial repeated measures ANOVA",
-      "Robust independent factorial ANOVA / multiple regression",
-      "Robust factorial mixed ANOVA",
-      "Robust ANCOVA / bootstrapped regression"
+      unname(.dt_nonparam_map)
     ),
     stringsAsFactors = FALSE
   )
 
   g <- igraph::graph_from_data_frame(decision_df, directed = TRUE)
-  coords <- .lst_with_null_device(igraph::layout_as_tree(g))
+  coords <- jaspNg::jasp_with_sandbox_guards(igraph::layout_as_tree(g))
   vnames <- igraph::vertex_attr(g, "name")
-
-  # Convert tree depth so Q1 is on the LEFT (x = 0) and non-parametric tests on the RIGHT (x = 7)
-  max_depth <- max(coords[, 2L])
-  x_left_to_right <- max_depth - coords[, 2L]
-  y_pos <- coords[, 1L]
 
   nodes_df <- data.frame(
     id    = vnames,
     label = vapply(vnames, .dt_clean_label, character(1L), USE.NAMES = FALSE),
-    x     = as.numeric(x_left_to_right),
-    y     = as.numeric(y_pos),
+    x     = as.numeric(max(coords[, 2L]) - coords[, 2L]),
+    y     = as.numeric(coords[, 1L]),
     stringsAsFactors = FALSE
   )
-
-  # Remove spacer NULL nodes and add direct skip-level edges (exact Classic logic)
   nodes_df <- nodes_df[!grepl("^NULL", nodes_df$id), , drop = FALSE]
   rownames(nodes_df) <- NULL
 
@@ -175,28 +138,15 @@ LSTDecisionTreeOptions <- jaspNg::jasp_options(
     stringsAsFactors = FALSE
   )
   edges_pair <- rbind(clean_edges, extra_edges)
-  edges_pair$eid <- seq_len(nrow(edges_pair))
+  i_from <- match(edges_pair$from, nodes_df$id)
+  i_to   <- match(edges_pair$to, nodes_df$id)
+  edges_pair$x1 <- nodes_df$x[i_from]
+  edges_pair$y1 <- nodes_df$y[i_from]
+  edges_pair$x2 <- nodes_df$x[i_to]
+  edges_pair$y2 <- nodes_df$y[i_to]
 
-  # Use tidyr::pivot_longer to build edge endpoints table (matching Classic engine)
-  edges_long <- as.data.frame(
-    tidyr::pivot_longer(edges_pair, cols = c("from", "to"), names_to = "endpoint", values_to = "node_id")
-  )
-  idx_match <- match(edges_long$node_id, nodes_df$id)
-  edges_long$x <- nodes_df$x[idx_match]
-  edges_long$y <- nodes_df$y[idx_match]
-
-  # Extract all 18 shortest paths to parametric tests using igraph::all_shortest_paths()
   param_tests_1 <- c(
-    "Pearson correlation or regression",
-    "Dependent t-test",
-    "Independent t-test or Point-biserial correlation",
-    "One-way repeated measures ANOVA",
-    "One-way independent ANOVA",
-    "Multiple regression",
-    "Factorial repeated measures ANOVA",
-    "Independent factorial ANOVA / multiple regression",
-    "Factorial mixed ANOVA",
-    "Multiple regression / ANCOVA",
+    names(.dt_nonparam_map),
     "Logistic regression or biserial/point-biserial correlation",
     "Pearson chi-square or likelihood ratio",
     "Logistic regression",
@@ -204,39 +154,28 @@ LSTDecisionTreeOptions <- jaspNg::jasp_options(
     "Logistic regression2"
   )
   param_tests_2 <- c("MANOVA", "Factorial MANOVA", "MANCOVA")
-
   p1 <- suppressWarnings(igraph::all_shortest_paths(g, from = "One", to = param_tests_1)$res)
   p2 <- suppressWarnings(igraph::all_shortest_paths(g, from = "Two or more", to = param_tests_2)$res)
-  all_paths_raw <- c(p1, p2)
 
-  paths <- lapply(all_paths_raw, function(vp) {
+  paths <- lapply(c(p1, p2), function(vp) {
     ids <- igraph::as_ids(vp)
     ids <- ids[!grepl("^NULL", ids)]
-    key_ids <- utils::head(ids, -1L)
-    key_clean <- gsub("[[:digit:]]+$", "", key_ids)
-    param_id <- utils::tail(ids, 1L)
-    param_clean <- .dt_clean_label(param_id)
+    n_id <- length(ids)
+    param_id <- ids[n_id]
     list(
-      node_ids    = ids,
-      key         = key_clean,
-      parametric  = param_clean,
-      param_id    = param_id
+      node_ids   = ids,
+      key        = gsub("[[:digit:]]+$", "", ids[-n_id]),
+      parametric = .dt_clean_label(param_id),
+      param_id   = param_id
     )
   })
 
-  list(
-    nodes_df   = nodes_df,
-    edges_pair = edges_pair,
-    edges_long = edges_long,
-    paths      = paths
-  )
+  list(nodes_df = nodes_df, edges_pair = edges_pair, paths = paths)
 }
 
 .dt_selected_key <- function(n_out, type_out, n_pred, type_pred, n_cat, rep_cat) {
   parts <- character(0)
-  # Q1
   parts[1L] <- if (identical(n_out, "nOutcomeOne")) "One" else "Two or more"
-  # Q2
   if (identical(type_out, "typeOutcomeCont")) {
     parts[2L] <- "Continuous"
   } else if (identical(n_out, "nOutcomeOne")) {
@@ -244,9 +183,7 @@ LSTDecisionTreeOptions <- jaspNg::jasp_options(
   } else {
     return(NULL)
   }
-  # Q3
   parts[3L] <- if (identical(n_pred, "onePredictor")) "One" else "Two or more"
-  # Q4
   if (identical(type_pred, "typePredictorCont")) {
     if (!identical(n_out, "nOutcomeOne")) return(NULL)
     parts[4L] <- "Continuous"
@@ -258,12 +195,10 @@ LSTDecisionTreeOptions <- jaspNg::jasp_options(
   } else {
     return(NULL)
   }
-  # Q5 (only 1 continuous outcome + 1 categorical predictor)
   if (identical(type_pred, "typePredictorCat") && identical(n_pred, "onePredictor") &&
       identical(n_out, "nOutcomeOne") && identical(type_out, "typeOutcomeCont")) {
     parts <- c(parts, if (identical(n_cat, "nCatPredictorTwo")) "Two" else "More than two")
   }
-  # Q6
   if ((identical(type_pred, "typePredictorCat") && identical(n_out, "nOutcomeOne")) ||
       (identical(type_out, "typeOutcomeCat") && identical(type_pred, "typePredictorBoth"))) {
     if (identical(rep_cat, "repCatPredictor")) {
@@ -279,28 +214,20 @@ LSTDecisionTreeOptions <- jaspNg::jasp_options(
   parts
 }
 
-.dt_short_label <- function(s) {
-  # Compact readable node labels for the horizontal Vega-Lite diagram (full text in tooltip)
-  if (nchar(s) <= 28L) return(s)
-  paste0(substr(s, 1L, 26L), "\u2026")
-}
-
 .dt_build_vl6_tree <- function(layout, active_ids) {
+  x_map <- c("0" = 0.0, "1" = 1.0, "2" = 2.0, "3" = 3.0, "4" = 4.0, "5" = 5.0, "6" = 6.2, "7" = 8.1)
+  map_x <- function(v) unname(x_map[as.character(as.integer(round(v)))])
+
   nodes <- layout$nodes_df
   nodes$status <- ifelse(nodes$id %in% active_ids, "Selected Path", "Other Paths")
-  nodes$short_label <- vapply(nodes$label, .dt_short_label, character(1L), USE.NAMES = FALSE)
-
-  # Stretch x coordinates cleanly so test columns have extra horizontal room
-  x_map <- c("0" = 0.0, "1" = 1.0, "2" = 2.0, "3" = 3.0, "4" = 4.0, "5" = 5.0, "6" = 6.2, "7" = 8.1)
-  nodes$xp <- unname(x_map[as.character(as.integer(round(nodes$x)))])
+  nodes$short_label <- ifelse(nchar(nodes$label) <= 28L, nodes$label, paste0(substr(nodes$label, 1L, 26L), "\u2026"))
+  nodes$xp <- map_x(nodes$x)
   nodes$yp <- nodes$y
 
-  edges <- layout$edges_long
-  edges$xp <- unname(x_map[as.character(as.integer(round(edges$x)))])
-  edges$yp <- edges$y
-  # Mark an edge as selected iff BOTH endpoints are in active_ids
-  pair_active <- (layout$edges_pair$from %in% active_ids) & (layout$edges_pair$to %in% active_ids)
-  edges$status <- ifelse(pair_active[edges$eid], "Selected Path", "Other Paths")
+  edges <- layout$edges_pair
+  edges$x1p <- map_x(edges$x1)
+  edges$x2p <- map_x(edges$x2)
+  edges$status <- ifelse((edges$from %in% active_ids) & (edges$to %in% active_ids), "Selected Path", "Other Paths")
 
   headers_df <- data.frame(
     xp    = c(0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.2, 8.1),
@@ -311,22 +238,18 @@ LSTDecisionTreeOptions <- jaspNg::jasp_options(
     )
   )
 
-  x_dom <- jaspGraphsNg::vl_scale(domain = as.list(c(-0.4, 10.2)))
-  y_dom <- jaspGraphsNg::vl_scale(domain = as.list(c(max(nodes$yp) + 1.0, min(nodes$yp) - 2.2)))
-
-  col_dom <- c("Selected Path", "Other Paths")
-  col_sc <- .lst_vl_color_scale(col_dom, c("#2CA02C", "#1F77B4"))
-  col_enc <- jaspGraphsNg::vl_n("status", title = "Decision Path",
-                                legend = jaspGraphsNg::vl_legend(title = "Decision Path"),
-                                scale = col_sc)
+  x_dom <- jaspGraphsNg::vl_scale(domain = c(-0.4, 10.2))
+  y_dom <- jaspGraphsNg::vl_scale(domain = c(max(nodes$yp) + 1.0, min(nodes$yp) - 2.2))
+  col_enc <- .lst_color_enc("status", c("Selected Path", "Other Paths"), title = "Decision Path", colors = c("#2CA02C", "#1F77B4"))
 
   l_edges <- jaspGraphsNg::vl_chart(edges) |>
-    jaspGraphsNg::vl_mark_line(strokeWidth = 1.6, opacity = 0.65, clip = TRUE) |>
+    jaspGraphsNg::vl_mark_rule(strokeWidth = 1.6, opacity = 0.65, clip = TRUE) |>
     jaspGraphsNg::vl_encode(
-      x      = jaspGraphsNg::vl_q("xp", title = "", axis = NULL, scale = x_dom),
-      y      = jaspGraphsNg::vl_q("yp", title = "", axis = NULL, scale = y_dom),
-      detail = jaspGraphsNg::vl_n("eid"),
-      color  = col_enc
+      x     = jaspGraphsNg::vl_q("x1p", title = "", axis = NULL, scale = x_dom),
+      x2    = jaspGraphsNg::vl_field("x2p"),
+      y     = jaspGraphsNg::vl_q("y1", title = "", axis = NULL, scale = y_dom),
+      y2    = jaspGraphsNg::vl_field("y2"),
+      color = col_enc
     )
 
   l_nodes <- jaspGraphsNg::vl_chart(nodes) |>
@@ -357,10 +280,7 @@ LSTDecisionTreeOptions <- jaspNg::jasp_options(
       text = jaspGraphsNg::vl_text("label")
     )
 
-  jaspGraphsNg::vl_layer(l_edges, l_nodes, l_labels, l_headers) |>
-    jaspGraphsNg::vl_resolve_scale(color = "shared") |>
-    jaspGraphsNg::vl_resolve_legend(color = "shared") |>
-    jaspGraphsNg::vl_properties(width = 960L, height = 620L)
+  .lst_finalize_layers(list(l_edges, l_nodes, l_labels, l_headers), width = 960L, height = 620L, shared_color = TRUE)
 }
 
 # ── Analysis 10: LSTdecisionTree ─────────────────────────────────────────────
@@ -375,38 +295,29 @@ LSTdecisionTree <- jaspNg::jasp_analysis(
   report <- jaspNg::jasp_report()
 
   n_out <- .lst_resolve_radio(
-    opts$n_outcome_variables,
-    c("nOutcomeOne", "nOutcomeMany"),
-    flag_values = list(nOutcomeOne = opts$opt_n_outcome_one, nOutcomeMany = opts$opt_n_outcome_many),
-    default = "nOutcomeOne"
+    opts$n_outcome_variables, c("nOutcomeOne", "nOutcomeMany"),
+    list(nOutcomeOne = opts$opt_n_outcome_one, nOutcomeMany = opts$opt_n_outcome_many), "nOutcomeOne"
   )
   type_out <- .lst_resolve_radio(
-    opts$type_outcome_variables,
-    c("typeOutcomeCont", "typeOutcomeCat"),
-    flag_values = list(typeOutcomeCont = opts$opt_type_outcome_cont, typeOutcomeCat = opts$opt_type_outcome_cat),
-    default = "typeOutcomeCont"
+    opts$type_outcome_variables, c("typeOutcomeCont", "typeOutcomeCat"),
+    list(typeOutcomeCont = opts$opt_type_outcome_cont, typeOutcomeCat = opts$opt_type_outcome_cat), "typeOutcomeCont"
   )
   n_pred <- .lst_resolve_radio(
-    opts$n_predictor,
-    c("onePredictor", "twoPlusPredictors"),
-    flag_values = list(onePredictor = opts$opt_one_predictor, twoPlusPredictors = opts$opt_two_plus_predictors),
-    default = "onePredictor"
+    opts$n_predictor, c("onePredictor", "twoPlusPredictors"),
+    list(onePredictor = opts$opt_one_predictor, twoPlusPredictors = opts$opt_two_plus_predictors), "onePredictor"
   )
   type_pred <- .lst_resolve_radio(
-    opts$type_predictor,
-    c("typePredictorCont", "typePredictorCat", "typePredictorBoth"),
-    flag_values = list(
+    opts$type_predictor, c("typePredictorCont", "typePredictorCat", "typePredictorBoth"),
+    list(
       typePredictorCont = opts$opt_type_predictor_cont,
       typePredictorCat  = opts$opt_type_predictor_cat,
       typePredictorBoth = opts$opt_type_predictor_both
     ),
-    default = "typePredictorCat"
+    "typePredictorCat"
   )
   n_cat <- .lst_resolve_radio(
-    opts$n_cat_predictor,
-    c("nCatPredictorTwo", "nCatPredictorTwoPlus"),
-    flag_values = list(nCatPredictorTwo = opts$opt_n_cat_two, nCatPredictorTwoPlus = opts$opt_n_cat_two_plus),
-    default = "nCatPredictorTwo"
+    opts$n_cat_predictor, c("nCatPredictorTwo", "nCatPredictorTwoPlus"),
+    list(nCatPredictorTwo = opts$opt_n_cat_two, nCatPredictorTwoPlus = opts$opt_n_cat_two_plus), "nCatPredictorTwo"
   )
   rep_raw <- opts$rep_cat_predictor
   rep_cat <- if (isTRUE(rep_raw)) {
@@ -415,15 +326,13 @@ LSTdecisionTree <- jaspNg::jasp_analysis(
     .lst_resolve_radio(
       if (is.character(rep_raw)) rep_raw else NULL,
       c("repCatPredictor", "noRepCatPredictor", "mixedRepCatPredictor"),
-      flag_values = list(noRepCatPredictor = opts$opt_no_rep_cat, mixedRepCatPredictor = opts$opt_mixed_rep_cat),
-      default = "noRepCatPredictor"
+      list(noRepCatPredictor = opts$opt_no_rep_cat, mixedRepCatPredictor = opts$opt_mixed_rep_cat),
+      "noRepCatPredictor"
     )
   }
   param_choice <- .lst_resolve_radio(
-    opts$parametric_test,
-    c("parametric", "nonparametric"),
-    flag_values = list(parametric = opts$opt_parametric, nonparametric = opts$opt_nonparametric),
-    default = "parametric"
+    opts$parametric_test, c("parametric", "nonparametric"),
+    list(parametric = opts$opt_parametric, nonparametric = opts$opt_nonparametric), "parametric"
   )
 
   layout <- .step_decision_tree_layout(1L)
@@ -454,9 +363,7 @@ LSTdecisionTree <- jaspNg::jasp_analysis(
   nonparam_test <- if (param_test %in% names(.dt_nonparam_map)) unname(.dt_nonparam_map[[param_test]]) else NULL
   is_nonparam <- identical(param_choice, "nonparametric")
   chosen <- if (is_nonparam && !is.null(nonparam_test)) nonparam_test else param_test
-  if (is_nonparam && !is.null(nonparam_test)) {
-    active_ids <- c(active_ids, nonparam_test)
-  }
+  if (is_nonparam && !is.null(nonparam_test)) active_ids <- c(active_ids, nonparam_test)
   jasp_loc <- if (param_test %in% names(.dt_jasp_location_map)) unname(.dt_jasp_location_map[[param_test]]) else "JASP"
 
   report$text(
@@ -484,15 +391,15 @@ LSTdecisionTree <- jaspNg::jasp_analysis(
     rows = list(list(
       path          = paste(matched$key, collapse = " -> "),
       parametric    = param_test,
-      nonparametric = if (is.null(nonparam_test)) "Same as parametric" else nonparam_test,
+      nonparametric = nonparam_test %||% "Same as parametric",
       recommended   = chosen,
       jaspModule    = jasp_loc
     ))
   )
 
   if (isTRUE(opts$display_full_tree)) {
-    tree_spec <- .dt_build_vl6_tree(layout, active_ids)
-    report$plot("plots/decision_tree", "Statistical Test Decision Tree", tree_spec, width = 960L, height = 620L)
+    report$plot("plots/decision_tree", "Statistical Test Decision Tree",
+                .dt_build_vl6_tree(layout, active_ids), width = 960L, height = 620L)
   }
 
   report

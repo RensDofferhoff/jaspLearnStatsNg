@@ -110,17 +110,13 @@ LSTConfidenceIntervalsOptions <- jaspNg::jasp_options(
 }
 
 .pv_crit_regions <- function(dist, alternative, alpha) {
-  lo <- dist$limits[["lower"]]
-  hi <- dist$limits[["upper"]]
+  lo <- dist$limits[["lower"]]; hi <- dist$limits[["upper"]]
   if (alpha >= 1.0) return(list(lower = c(lo, hi), upper = NULL))
   if (alpha <= 0.0) return(list(lower = NULL, upper = NULL))
   if (identical(alternative, "twoSided")) {
     c_lo <- max(lo, dist$qf(alpha / 2.0, lower.tail = TRUE))
     c_hi <- min(hi, dist$qf(alpha / 2.0, lower.tail = FALSE))
-    list(
-      lower = if (c_lo > lo) c(lo, c_lo) else NULL,
-      upper = if (c_hi < hi) c(c_hi, hi) else NULL
-    )
+    list(lower = if (c_lo > lo) c(lo, c_lo) else NULL, upper = if (c_hi < hi) c(c_hi, hi) else NULL)
   } else if (identical(alternative, "greater")) {
     c_hi <- min(hi, dist$qf(alpha, lower.tail = FALSE))
     list(lower = NULL, upper = if (c_hi < hi) c(c_hi, hi) else NULL)
@@ -150,47 +146,33 @@ LSTConfidenceIntervalsOptions <- jaspNg::jasp_options(
 
 # ── pValues VL6 Plot Builders ────────────────────────────────────────────────
 
-.pv_build_theoretical_plot <- function(dist, opts, spec_type, stat_val, p_val) {
-  lo <- dist$limits[["lower"]]
-  hi <- dist$limits[["upper"]]
+.pv_build_theoretical_plot <- function(dist, opts, stat_val, p_val) {
+  lo <- dist$limits[["lower"]]; hi <- dist$limits[["upper"]]
   if (isTRUE(opts$plot_theoretical_statistic) && is.finite(stat_val)) {
-    lo <- min(lo, stat_val - 1.0)
-    hi <- max(hi, stat_val + 1.0)
+    lo <- min(lo, stat_val - 1.0); hi <- max(hi, stat_val + 1.0)
   }
   xs <- seq(lo, hi, length.out = 260L)
   ys <- dist$pdf(xs)
   x_title <- sprintf("Test statistic (%s)", dist$symbol)
-  y_title <- "Density"
-  x_dom <- jaspGraphsNg::vl_scale(domain = as.list(c(lo, hi)))
-  y_dom <- jaspGraphsNg::vl_scale(domain = as.list(c(0.0, max(ys, na.rm = TRUE) * 1.15)))
+  x_sc <- jaspGraphsNg::vl_scale(domain = c(lo, hi))
+  y_sc <- jaspGraphsNg::vl_scale(domain = c(0.0, max(ys, na.rm = TRUE) * 1.15))
 
-  # Build color-coded region layers with a shared legend whenever regions are shown
   region_dfs <- list()
-  if (isTRUE(opts$plot_theoretical_critical_region)) {
-    regs <- .pv_crit_regions(dist, opts$alternative, opts$alpha)
+  add_regions <- function(regs, lbl, prefix) {
     for (r in regs) {
       if (is.null(r) || r[2L] <= r[1L]) next
       rx <- seq(r[1L], r[2L], length.out = 100L)
-      region_dfs[[length(region_dfs) + 1L]] <- data.frame(
-        x      = rx,
-        y      = dist$pdf(rx),
-        region = rep(sprintf("Critical Region (\u03B1 = %.3g)", opts$alpha), length(rx)),
-        grp    = rep(paste0("crit_", length(region_dfs) + 1L), length(rx))
+      region_dfs[[length(region_dfs) + 1L]] <<- data.frame(
+        x = rx, y = dist$pdf(rx), region = rep(lbl, length(rx)),
+        grp = rep(paste0(prefix, length(region_dfs) + 1L), length(rx))
       )
     }
   }
+  if (isTRUE(opts$plot_theoretical_critical_region)) {
+    add_regions(.pv_crit_regions(dist, opts$alternative, opts$alpha), sprintf("Critical Region (\u03B1 = %.3g)", opts$alpha), "crit_")
+  }
   if (isTRUE(opts$plot_theoretical_statistic)) {
-    pregs <- .pv_crit_regions(dist, opts$alternative, min(1.0, max(0.0, p_val)))
-    for (r in pregs) {
-      if (is.null(r) || r[2L] <= r[1L]) next
-      rx <- seq(r[1L], r[2L], length.out = 100L)
-      region_dfs[[length(region_dfs) + 1L]] <- data.frame(
-        x      = rx,
-        y      = dist$pdf(rx),
-        region = rep(sprintf("p-value Region (p = %.4f)", p_val), length(rx)),
-        grp    = rep(paste0("pval_", length(region_dfs) + 1L), length(rx))
-      )
-    }
+    add_regions(.pv_crit_regions(dist, opts$alternative, min(1.0, max(0.0, p_val))), sprintf("p-value Region (p = %.4f)", p_val), "pval_")
   }
 
   has_reg <- length(region_dfs) > 0L
@@ -198,27 +180,23 @@ LSTConfidenceIntervalsOptions <- jaspNg::jasp_options(
   if (has_reg) {
     all_reg <- do.call(rbind, region_dfs)
     reg_dom <- unique(as.character(all_reg$region))
-    col_sc <- .lst_vl_color_scale(reg_dom, c("#E69F00", "#0072B2")[seq_along(reg_dom)])
+    col_enc <- .lst_color_enc("region", reg_dom, title = "Region", colors = c("#E69F00", "#0072B2")[seq_along(reg_dom)])
     for (g_id in unique(all_reg$grp)) {
-      sub_r <- all_reg[all_reg$grp == g_id, , drop = FALSE]
-      layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(sub_r) |>
+      layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(all_reg[all_reg$grp == g_id, , drop = FALSE]) |>
         jaspGraphsNg::vl_mark_area(opacity = 0.42, clip = TRUE) |>
         jaspGraphsNg::vl_encode(
-          x     = jaspGraphsNg::vl_q("x", title = x_title, scale = x_dom),
-          y     = jaspGraphsNg::vl_q("y", title = y_title, scale = y_dom),
-          color = jaspGraphsNg::vl_n("region", title = "Region",
-                                     legend = jaspGraphsNg::vl_legend(title = "Region"),
-                                     scale = col_sc)
+          x     = jaspGraphsNg::vl_q("x", title = x_title, scale = x_sc),
+          y     = jaspGraphsNg::vl_q("y", title = "Density", scale = y_sc),
+          color = col_enc
         )
     }
   }
 
-  # Main PDF curve
   layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(data.frame(x = xs, y = ys)) |>
     jaspGraphsNg::vl_mark_line(strokeWidth = 2.0, clip = TRUE) |>
     jaspGraphsNg::vl_encode(
-      x       = jaspGraphsNg::vl_q("x", title = x_title, scale = x_dom),
-      y       = jaspGraphsNg::vl_q("y", title = y_title, scale = y_dom),
+      x       = jaspGraphsNg::vl_q("x", title = x_title, scale = x_sc),
+      y       = jaspGraphsNg::vl_q("y", title = "Density", scale = y_sc),
       tooltip = list(
         jaspGraphsNg::vl_tooltip("x:Q", format = ".3f", title = dist$symbol),
         jaspGraphsNg::vl_tooltip("y:Q", format = ".4f", title = "Density")
@@ -226,38 +204,27 @@ LSTConfidenceIntervalsOptions <- jaspNg::jasp_options(
     )
 
   if (isTRUE(opts$plot_theoretical_statistic) && is.finite(stat_val)) {
-    rule_df <- data.frame(x = stat_val, label = sprintf("%s = %.3f (p = %.4f)", dist$symbol, stat_val, p_val))
-    layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(rule_df) |>
+    layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(
+      data.frame(x = stat_val, label = sprintf("%s = %.3f (p = %.4f)", dist$symbol, stat_val, p_val))
+    ) |>
       jaspGraphsNg::vl_mark_rule(strokeWidth = 2.0, strokeDash = c(5, 3), clip = TRUE) |>
       jaspGraphsNg::vl_encode(
-        x       = jaspGraphsNg::vl_q("x", title = x_title, scale = x_dom),
+        x       = jaspGraphsNg::vl_q("x", title = x_title, scale = x_sc),
         tooltip = list(jaspGraphsNg::vl_tooltip("label:N", title = "Observed"))
       )
   }
 
-  spec <- do.call(jaspGraphsNg::vl_layer, layers) |>
-    jaspGraphsNg::vl_properties(width = 520L, height = 320L)
-  if (has_reg) {
-    spec <- spec |>
-      jaspGraphsNg::vl_resolve_scale(color = "shared") |>
-      jaspGraphsNg::vl_resolve_legend(color = "shared")
-  }
-  spec
+  .lst_finalize_layers(layers, width = 520L, height = 320L, shared_color = has_reg)
 }
 
-.pv_build_sim_stats_plot <- function(stats_vec, null_dist, alt_dist = NULL,
-                                     plot_null = FALSE, plot_alt = FALSE) {
+.pv_build_sim_stats_plot <- function(stats_vec, null_dist, alt_dist = NULL, plot_null = FALSE, plot_alt = FALSE) {
   lo <- min(c(stats_vec, null_dist$limits[["lower"]], if (!is.null(alt_dist)) alt_dist$limits[["lower"]]))
   hi <- max(c(stats_vec, null_dist$limits[["upper"]], if (!is.null(alt_dist)) alt_dist$limits[["upper"]]))
-  ov_list <- list()
   gx <- seq(lo, hi, length.out = 220L)
-  if (isTRUE(plot_null)) {
-    ov_list[[length(ov_list) + 1L]] <- data.frame(x = gx, y = null_dist$pdf(gx), series = rep("Null Distribution", length(gx)))
-  }
-  if (isTRUE(plot_alt) && !is.null(alt_dist)) {
-    ov_list[[length(ov_list) + 1L]] <- data.frame(x = gx, y = alt_dist$pdf(gx), series = rep("Alternative Distribution", length(gx)))
-  }
-  ov_df <- if (length(ov_list) > 0L) do.call(rbind, ov_list) else NULL
+  ov_list <- Filter(Negate(is.null), list(
+    if (isTRUE(plot_null)) data.frame(x = gx, y = null_dist$pdf(gx), series = rep("Null Distribution", length(gx))),
+    if (isTRUE(plot_alt) && !is.null(alt_dist)) data.frame(x = gx, y = alt_dist$pdf(gx), series = rep("Alternative Distribution", length(gx)))
+  ))
 
   .lst_vl_histogram(
     stats_vec,
@@ -265,7 +232,7 @@ LSTConfidenceIntervalsOptions <- jaspNg::jasp_options(
     bin_width_type = "sturges",
     density        = TRUE,
     show_rugs      = TRUE,
-    normal_overlay = ov_df,
+    normal_overlay = if (length(ov_list) > 0L) do.call(rbind, ov_list) else NULL,
     x_domain       = c(lo, hi),
     width          = 500L,
     height         = 300L
@@ -273,24 +240,15 @@ LSTConfidenceIntervalsOptions <- jaspNg::jasp_options(
 }
 
 .pv_build_sim_pvalues_plot <- function(pvals, alpha, plot_uniform = FALSE, plot_alpha = FALSE) {
-  breaks <- seq(0.0, 1.0, by = 0.05)
-  h <- .lst_with_null_device(graphics::hist(pmax(0.0, pmin(1.0, pvals)), breaks = breaks, plot = FALSE, include.lowest = TRUE))
-  n <- length(pvals)
-  dens <- h$counts / (n * 0.05)
-  hist_df <- data.frame(
-    bin_start = as.numeric(h$breaks[-length(h$breaks)]),
-    bin_end   = as.numeric(h$breaks[-1L]),
-    density   = as.numeric(dens),
-    count     = as.integer(h$counts)
-  )
-  x_dom <- jaspGraphsNg::vl_scale(domain = as.list(c(0.0, 1.0)))
+  hist_df <- .lst_hist_df(pmax(0.0, pmin(1.0, pvals)), edges = seq(0.0, 1.0, by = 0.05), mode = "density", right = TRUE)
+  x_sc <- jaspGraphsNg::vl_scale(domain = c(0.0, 1.0))
 
   bars <- jaspGraphsNg::vl_chart(hist_df) |>
     jaspGraphsNg::vl_mark_bar(opacity = 0.72, strokeWidth = 0.6, clip = TRUE) |>
     jaspGraphsNg::vl_encode(
-      x       = jaspGraphsNg::vl_q("bin_start", bin = list(binned = TRUE), title = "p-value", scale = x_dom),
+      x       = jaspGraphsNg::vl_q("bin_start", bin = list(binned = TRUE), title = "p-value", scale = x_sc),
       x2      = jaspGraphsNg::vl_field("bin_end"),
-      y       = jaspGraphsNg::vl_q("density", title = "Density", scale = jaspGraphsNg::vl_scale(zero = TRUE)),
+      y       = jaspGraphsNg::vl_q("y", title = "Density", scale = jaspGraphsNg::vl_scale(zero = TRUE)),
       tooltip = list(
         jaspGraphsNg::vl_tooltip("bin_start:Q", format = ".2f", title = "From"),
         jaspGraphsNg::vl_tooltip("bin_end:Q", format = ".2f", title = "To"),
@@ -298,54 +256,37 @@ LSTConfidenceIntervalsOptions <- jaspNg::jasp_options(
       )
     )
 
-  # Colored significance rugs
-  r_n <- min(n, 2000L)
+  r_n <- min(length(pvals), 2000L)
   rug_p <- pvals[seq_len(r_n)]
-  rug_status <- ifelse(rug_p <= alpha, "Significant", "Not significant")
-  rug_df <- data.frame(x = rug_p, y = rep(0.0, r_n), status = rug_status)
-  col_dom <- c("Significant", "Not significant")
-  col_sc <- .lst_vl_color_scale(col_dom, c("#E69F00", "#0072B2"))
-
+  rug_df <- data.frame(x = rug_p, y = rep(0.0, r_n), status = ifelse(rug_p <= alpha, "Significant", "Not significant"))
   rugs <- jaspGraphsNg::vl_chart(rug_df) |>
     jaspGraphsNg::vl_mark_tick(thickness = 1.4, size = 8, opacity = 0.85, clip = TRUE) |>
     jaspGraphsNg::vl_encode(
-      x     = jaspGraphsNg::vl_q("x", title = "p-value", scale = x_dom),
+      x     = jaspGraphsNg::vl_q("x", title = "p-value", scale = x_sc),
       y     = jaspGraphsNg::vl_q("y", title = "Density"),
-      color = jaspGraphsNg::vl_n("status", title = "Decision",
-                                 legend = jaspGraphsNg::vl_legend(title = "Decision"),
-                                 scale = col_sc)
+      color = .lst_color_enc("status", c("Significant", "Not significant"), title = "Decision", colors = c("#E69F00", "#0072B2"))
     )
 
   layers <- list(bars, rugs)
   if (isTRUE(plot_uniform)) {
-    u_df <- data.frame(x = c(0.0, 1.0), y = c(1.0, 1.0))
-    layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(u_df) |>
+    layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(data.frame(x = c(0.0, 1.0), y = c(1.0, 1.0))) |>
       jaspGraphsNg::vl_mark_line(strokeWidth = 2.0, strokeDash = c(5, 3), clip = TRUE) |>
-      jaspGraphsNg::vl_encode(
-        x = jaspGraphsNg::vl_q("x", title = "p-value", scale = x_dom),
-        y = jaspGraphsNg::vl_q("y", title = "Density")
-      )
+      jaspGraphsNg::vl_encode(x = jaspGraphsNg::vl_q("x", title = "p-value", scale = x_sc), y = jaspGraphsNg::vl_q("y", title = "Density"))
   }
   if (isTRUE(plot_alpha)) {
-    a_df <- data.frame(x = alpha)
-    layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(a_df) |>
+    layers[[length(layers) + 1L]] <- jaspGraphsNg::vl_chart(data.frame(x = alpha)) |>
       jaspGraphsNg::vl_mark_rule(strokeWidth = 2.0, clip = TRUE) |>
       jaspGraphsNg::vl_encode(
-        x       = jaspGraphsNg::vl_q("x", title = "p-value", scale = x_dom),
+        x       = jaspGraphsNg::vl_q("x", title = "p-value", scale = x_sc),
         tooltip = list(jaspGraphsNg::vl_tooltip("x:Q", format = ".3f", title = "Alpha"))
       )
   }
 
-  do.call(jaspGraphsNg::vl_layer, layers) |>
-    jaspGraphsNg::vl_resolve_scale(color = "shared") |>
-    jaspGraphsNg::vl_resolve_legend(color = "shared") |>
-    jaspGraphsNg::vl_properties(width = 500L, height = 300L)
+  .lst_finalize_layers(layers, width = 500L, height = 300L, shared_color = TRUE)
 }
 
 .pv_emit_freq_table <- function(report, id, title, sim_res) {
   tot <- sim_res$n_total
-  pct_sig <- if (tot == 0L) NaN else 100.0 * sim_res$n_sig / tot
-  pct_non <- if (tot == 0L) NaN else 100.0 * sim_res$n_nonsig / tot
   report$table(
     id, title,
     columns = list(
@@ -354,8 +295,8 @@ LSTConfidenceIntervalsOptions <- jaspNg::jasp_options(
       jaspNg::jasp_col("percent", "Percent", "number")
     ),
     rows = list(
-      list(label = "Significant",     count = sim_res$n_sig,    percent = pct_sig),
-      list(label = "Not significant", count = sim_res$n_nonsig, percent = pct_non),
+      list(label = "Significant",     count = sim_res$n_sig,    percent = if (tot == 0L) NaN else 100.0 * sim_res$n_sig / tot),
+      list(label = "Not significant", count = sim_res$n_nonsig, percent = if (tot == 0L) NaN else 100.0 * sim_res$n_nonsig / tot),
       list(label = "Total",           count = tot,              percent = if (tot == 0L) NaN else 100.0)
     )
   )
@@ -373,10 +314,8 @@ pValues <- jaspNg::jasp_analysis(
   report <- jaspNg::jasp_report()
 
   spec_type <- .lst_resolve_radio(
-    opts$test_statistic_specification_type,
-    c("testStatistic", "pValue"),
-    flag_values = list(testStatistic = opts$opt_test_statistic, pValue = opts$opt_p_value),
-    default = "testStatistic"
+    opts$test_statistic_specification_type, c("testStatistic", "pValue"),
+    list(testStatistic = opts$opt_test_statistic, pValue = opts$opt_p_value), default = "testStatistic"
   )
 
   null_dist <- .pv_make_dist(opts$distribution, t_df = opts$t_df, loc = 0.0)
@@ -395,7 +334,6 @@ pValues <- jaspNg::jasp_analysis(
     )
   }
 
-  # Theoretical summary quantities
   if (identical(spec_type, "testStatistic")) {
     stat_val <- opts$plot_theoretical_test_statistic
     p_val <- .pv_get_pvalue(null_dist, opts$alternative, stat_val)
@@ -404,38 +342,29 @@ pValues <- jaspNg::jasp_analysis(
     stat_val <- .pv_get_stat_from_p(null_dist, opts$alternative, p_val)
   }
 
-  crit_lo <- if (opts$alternative %in% c("twoSided", "less")) {
-    p_cut <- if (identical(opts$alternative, "twoSided")) opts$alpha / 2.0 else opts$alpha
-    null_dist$qf(p_cut, lower.tail = TRUE)
-  } else {
-    NA_real_
-  }
-  crit_hi <- if (opts$alternative %in% c("twoSided", "greater")) {
-    p_cut <- if (identical(opts$alternative, "twoSided")) opts$alpha / 2.0 else opts$alpha
-    null_dist$qf(p_cut, lower.tail = FALSE)
-  } else {
-    NA_real_
-  }
+  p_cut <- if (identical(opts$alternative, "twoSided")) opts$alpha / 2.0 else opts$alpha
+  crit_lo <- if (opts$alternative %in% c("twoSided", "less")) null_dist$qf(p_cut, lower.tail = TRUE) else NA_real_
+  crit_hi <- if (opts$alternative %in% c("twoSided", "greater")) null_dist$qf(p_cut, lower.tail = FALSE) else NA_real_
 
   report$table(
     "theoretical_summary",
     "Theoretical Distribution Summary",
     columns = list(
-      jaspNg::jasp_col("distribution", "Distribution",      "string"),
-      jaspNg::jasp_col("alternative",  "Alternative",       "string"),
-      jaspNg::jasp_col("alpha",        "\u03B1",            "number"),
-      jaspNg::jasp_col("critLower",    "Lower Critical",    "number"),
-      jaspNg::jasp_col("critUpper",    "Upper Critical",    "number"),
-      jaspNg::jasp_col("statistic",    "Test Statistic",    "number"),
-      jaspNg::jasp_col("pvalue",       "p-value",           "pvalue"),
-      jaspNg::jasp_col("decision",     "Decision",          "string")
+      jaspNg::jasp_col("distribution", "Distribution",   "string"),
+      jaspNg::jasp_col("alternative",  "Alternative",    "string"),
+      jaspNg::jasp_col("alpha",        "\u03B1",         "number"),
+      jaspNg::jasp_col("critLower",    "Lower Critical", "number"),
+      jaspNg::jasp_col("critUpper",    "Upper Critical", "number"),
+      jaspNg::jasp_col("statistic",    "Test Statistic", "number"),
+      jaspNg::jasp_col("pvalue",       "p-value",        "pvalue"),
+      jaspNg::jasp_col("decision",     "Decision",       "string")
     ),
     rows = list(list(
       distribution = if (identical(opts$distribution, "tDistribution")) sprintf("t(df = %.4g)", opts$t_df) else "Normal(0, 1)",
       alternative  = opts$alternative,
       alpha        = opts$alpha,
-      critLower    = if (is.na(crit_lo)) NULL else crit_lo,
-      critUpper    = if (is.na(crit_hi)) NULL else crit_hi,
+      critLower    = jaspNg::jasp_cell_num(crit_lo),
+      critUpper    = jaspNg::jasp_cell_num(crit_hi),
       statistic    = stat_val,
       pvalue       = p_val,
       decision     = if (p_val <= opts$alpha) "Reject H0" else "Fail to reject H0"
@@ -443,88 +372,51 @@ pValues <- jaspNg::jasp_analysis(
   )
 
   if (isTRUE(opts$plot_theoretical)) {
-    th_spec <- .pv_build_theoretical_plot(null_dist, opts, spec_type, stat_val, p_val)
-    report$plot("plots/theoretical", "Theoretical Distribution under H0", th_spec, width = 520L, height = 320L)
+    report$plot("plots/theoretical", "Theoretical Distribution under H0",
+                .pv_build_theoretical_plot(null_dist, opts, stat_val, p_val), width = 520L, height = 320L)
   }
 
-  # Null hypothesis simulation
-  need_null <- isTRUE(opts$null_plot_stats) || isTRUE(opts$null_plot_pvalues) || isTRUE(opts$null_freq_table)
-  if (need_null) {
-    null_seed <- abs(as.integer(opts$seed)) + if (isTRUE(opts$null_simulate)) 101L else 0L
+  if (isTRUE(opts$null_plot_stats) || isTRUE(opts$null_plot_pvalues) || isTRUE(opts$null_freq_table)) {
     sim_null <- .step_pv_simulate(
-      distribution = opts$distribution,
-      t_df         = opts$t_df,
-      loc          = 0.0,
-      n_studies    = opts$null_studies,
-      alternative  = opts$alternative,
-      alpha        = opts$alpha,
-      seed_eff     = null_seed
+      distribution = opts$distribution, t_df = opts$t_df, loc = 0.0,
+      n_studies = opts$null_studies, alternative = opts$alternative, alpha = opts$alpha,
+      seed_eff = abs(as.integer(opts$seed)) + if (isTRUE(opts$null_simulate)) 101L else 0L
     )
     if (isTRUE(opts$null_plot_stats)) {
-      report$plot(
-        "plots/null_stats",
-        "Simulated Test Statistics under H0",
-        .pv_build_sim_stats_plot(sim_null$stats, null_dist, plot_null = isTRUE(opts$null_plot_stats_overlay)),
-        width = 500L, height = 300L
-      )
+      report$plot("plots/null_stats", "Simulated Test Statistics under H0",
+                  .pv_build_sim_stats_plot(sim_null$stats, null_dist, plot_null = isTRUE(opts$null_plot_stats_overlay)),
+                  width = 500L, height = 300L)
     }
     if (isTRUE(opts$null_plot_pvalues)) {
-      report$plot(
-        "plots/null_pvalues",
-        "Simulated p-values under H0",
-        .pv_build_sim_pvalues_plot(
-          sim_null$pvalues, opts$alpha,
-          plot_uniform = isTRUE(opts$null_plot_pvalues_uniform),
-          plot_alpha   = isTRUE(opts$null_plot_critical)
-        ),
-        width = 500L, height = 300L
-      )
+      report$plot("plots/null_pvalues", "Simulated p-values under H0",
+                  .pv_build_sim_pvalues_plot(sim_null$pvalues, opts$alpha,
+                                             plot_uniform = isTRUE(opts$null_plot_pvalues_uniform),
+                                             plot_alpha   = isTRUE(opts$null_plot_critical)),
+                  width = 500L, height = 300L)
     }
-    if (isTRUE(opts$null_freq_table)) {
-      .pv_emit_freq_table(report, "null_frequency_table", "Frequency Table (H0)", sim_null)
-    }
+    if (isTRUE(opts$null_freq_table)) .pv_emit_freq_table(report, "null_frequency_table", "Frequency Table (H0)", sim_null)
   }
 
-  # Alternative hypothesis simulation
-  need_alt <- isTRUE(opts$alt_plot_stats) || isTRUE(opts$alt_plot_pvalues) || isTRUE(opts$alt_freq_table)
-  if (need_alt) {
-    alt_seed <- abs(as.integer(opts$seed)) + 5000L + if (isTRUE(opts$alt_simulate)) 202L else 0L
+  if (isTRUE(opts$alt_plot_stats) || isTRUE(opts$alt_plot_pvalues) || isTRUE(opts$alt_freq_table)) {
     sim_alt <- .step_pv_simulate(
-      distribution = opts$distribution,
-      t_df         = opts$t_df,
-      loc          = alt_loc,
-      n_studies    = opts$alt_studies,
-      alternative  = opts$alternative,
-      alpha        = opts$alpha,
-      seed_eff     = alt_seed
+      distribution = opts$distribution, t_df = opts$t_df, loc = alt_loc,
+      n_studies = opts$alt_studies, alternative = opts$alternative, alpha = opts$alpha,
+      seed_eff = abs(as.integer(opts$seed)) + 5000L + if (isTRUE(opts$alt_simulate)) 202L else 0L
     )
     if (isTRUE(opts$alt_plot_stats)) {
-      report$plot(
-        "plots/alt_stats",
-        "Simulated Test Statistics under Ha",
-        .pv_build_sim_stats_plot(
-          sim_alt$stats, null_dist, alt_dist = alt_dist,
-          plot_null = isTRUE(opts$alt_plot_stats_overlay_null),
-          plot_alt  = isTRUE(opts$alt_plot_stats_overlay_alt)
-        ),
-        width = 500L, height = 300L
-      )
+      report$plot("plots/alt_stats", "Simulated Test Statistics under Ha",
+                  .pv_build_sim_stats_plot(sim_alt$stats, null_dist, alt_dist = alt_dist,
+                                           plot_null = isTRUE(opts$alt_plot_stats_overlay_null),
+                                           plot_alt  = isTRUE(opts$alt_plot_stats_overlay_alt)),
+                  width = 500L, height = 300L)
     }
     if (isTRUE(opts$alt_plot_pvalues)) {
-      report$plot(
-        "plots/alt_pvalues",
-        "Simulated p-values under Ha",
-        .pv_build_sim_pvalues_plot(
-          sim_alt$pvalues, opts$alpha,
-          plot_uniform = FALSE,
-          plot_alpha   = isTRUE(opts$alt_plot_critical)
-        ),
-        width = 500L, height = 300L
-      )
+      report$plot("plots/alt_pvalues", "Simulated p-values under Ha",
+                  .pv_build_sim_pvalues_plot(sim_alt$pvalues, opts$alpha, plot_uniform = FALSE,
+                                             plot_alpha = isTRUE(opts$alt_plot_critical)),
+                  width = 500L, height = 300L)
     }
-    if (isTRUE(opts$alt_freq_table)) {
-      .pv_emit_freq_table(report, "alt_frequency_table", "Frequency Table (Ha)", sim_alt)
-    }
+    if (isTRUE(opts$alt_freq_table)) .pv_emit_freq_table(report, "alt_frequency_table", "Frequency Table (Ha)", sim_alt)
   }
 
   report
@@ -540,40 +432,29 @@ pValues <- jaspNg::jasp_analysis(
 
   jaspNg::jasp_with_optional_seed(TRUE, eff_seed, {
     samples <- vector("list", n_reps)
-    means <- numeric(n_reps)
-    sds <- numeric(n_reps)
-    lowers <- numeric(n_reps)
-    uppers <- numeric(n_reps)
+    means <- numeric(n_reps); sds <- numeric(n_reps)
+    lowers <- numeric(n_reps); uppers <- numeric(n_reps)
     t_crit <- stats::qt(1.0 - (1.0 - conf_level) / 2.0, df = n - 1L)
+    inv_sqrt_n <- 1.0 / sqrt(n)
 
     for (i in seq_len(n_reps)) {
       if ((i %% 500L) == 0L) jaspNg::jasp_check_cancelled()
       x <- stats::rnorm(n, mean = mu, sd = sigma)
       samples[[i]] <- x
-      m <- jaspStatsNg::js_safe_mean(x)
-      s <- jaspStatsNg::js_safe_std(x)
-      se <- s / sqrt(n)
-      means[i] <- m
-      sds[i] <- s
-      lowers[i] <- m - t_crit * se
-      uppers[i] <- m + t_crit * se
+      ms <- jaspStatsNg::js_safe_mean_and_std(x)
+      half <- t_crit * ms$sd * inv_sqrt_n
+      means[i] <- ms$mean
+      sds[i] <- ms$sd
+      lowers[i] <- ms$mean - half
+      uppers[i] <- ms$mean + half
     }
-    success <- (lowers < mu) & (mu < uppers)
-    cum_cov <- cumsum(success) / seq_len(n_reps)
 
-    # Exact Bayesian Beta(s_i + 1, i - s_i + 1) 95% HPD credible band via HDInterval::hdi()
-    hpd_lo <- numeric(n_reps)
-    hpd_hi <- numeric(n_reps)
+    success <- (lowers < mu) & (mu < uppers)
     s_cum <- cumsum(as.integer(success))
+    hpd_lo <- numeric(n_reps); hpd_hi <- numeric(n_reps)
     for (i in seq_len(n_reps)) {
-      a <- s_cum[i] + 1.0
-      b <- (i - s_cum[i]) + 1.0
-      iv <- tryCatch(
-        HDInterval::hdi(stats::qbeta, credMass = 0.95, shape1 = a, shape2 = b),
-        error = function(e) stats::qbeta(c(0.025, 0.975), shape1 = a, shape2 = b)
-      )
-      hpd_lo[i] <- as.numeric(iv[1L])
-      hpd_hi[i] <- as.numeric(iv[2L])
+      iv <- .lst_beta_hpd(s_cum[i] + 1.0, (i - s_cum[i]) + 1.0, cred_mass = 0.95)
+      hpd_lo[i] <- iv[1L]; hpd_hi[i] <- iv[2L]
     }
 
     list(
@@ -586,7 +467,7 @@ pValues <- jaspNg::jasp_analysis(
         lower      = lowers,
         upper      = uppers,
         success    = success,
-        cum_cov    = cum_cov,
+        cum_cov    = s_cum / seq_len(n_reps),
         hpd_lo     = hpd_lo,
         hpd_hi     = hpd_hi
       ),
@@ -602,122 +483,89 @@ pValues <- jaspNg::jasp_analysis(
   sub_df$status <- ifelse(sub_df$success, "Contains \u03BC", "Misses \u03BC")
 
   x_title <- sprintf("Observed mean and %g%% CI", conf_level * 100.0)
-  y_title <- "Repetition"
-  x_scale <- if (isTRUE(fix_axis) && fix_lo < fix_hi) {
-    jaspGraphsNg::vl_scale(domain = as.list(c(fix_lo, fix_hi)))
-  } else {
-    jaspGraphsNg::vl_scale(zero = FALSE)
-  }
+  x_sc <- if (isTRUE(fix_axis) && fix_lo < fix_hi) jaspGraphsNg::vl_scale(domain = c(fix_lo, fix_hi)) else jaspGraphsNg::vl_scale(zero = FALSE)
+  y_sc <- jaspGraphsNg::vl_scale(zero = FALSE)
 
   dom <- unique(sub_df$status)
   pal_map <- c("Contains \u03BC" = "#1F77B4", "Misses \u03BC" = "#D62728")
-  col_sc <- .lst_vl_color_scale(dom, unname(pal_map[dom]))
-  col_enc <- jaspGraphsNg::vl_n("status", title = "Coverage",
-                                legend = jaspGraphsNg::vl_legend(title = "Coverage"),
-                                scale = col_sc)
+  col_enc <- .lst_color_enc("status", dom, title = "Coverage", colors = unname(pal_map[dom]))
 
-  l_ci <- jaspGraphsNg::vl_chart(sub_df) |>
-    jaspGraphsNg::vl_mark_rule(strokeWidth = 2.0, clip = TRUE) |>
-    jaspGraphsNg::vl_encode(
-      x       = jaspGraphsNg::vl_q("lower", title = x_title, scale = x_scale),
-      x2      = jaspGraphsNg::vl_field("upper"),
-      y       = jaspGraphsNg::vl_q("repetition", title = y_title, scale = jaspGraphsNg::vl_scale(zero = FALSE)),
-      color   = col_enc,
-      tooltip = list(
-        jaspGraphsNg::vl_tooltip("repetition:Q", title = "Repetition"),
-        jaspGraphsNg::vl_tooltip("mean:Q", format = ".3f", title = "Mean"),
-        jaspGraphsNg::vl_tooltip("lower:Q", format = ".3f", title = "Lower"),
-        jaspGraphsNg::vl_tooltip("upper:Q", format = ".3f", title = "Upper"),
-        jaspGraphsNg::vl_tooltip("status:N", title = "Status")
+  layers <- list(
+    jaspGraphsNg::vl_chart(sub_df) |>
+      jaspGraphsNg::vl_mark_rule(strokeWidth = 2.0, clip = TRUE) |>
+      jaspGraphsNg::vl_encode(
+        x       = jaspGraphsNg::vl_q("lower", title = x_title, scale = x_sc),
+        x2      = jaspGraphsNg::vl_field("upper"),
+        y       = jaspGraphsNg::vl_q("repetition", title = "Repetition", scale = y_sc),
+        color   = col_enc,
+        tooltip = list(
+          jaspGraphsNg::vl_tooltip("repetition:Q", title = "Repetition"),
+          jaspGraphsNg::vl_tooltip("mean:Q", format = ".3f", title = "Mean"),
+          jaspGraphsNg::vl_tooltip("lower:Q", format = ".3f", title = "Lower"),
+          jaspGraphsNg::vl_tooltip("upper:Q", format = ".3f", title = "Upper"),
+          jaspGraphsNg::vl_tooltip("status:N", title = "Status")
+        )
+      ),
+    jaspGraphsNg::vl_chart(sub_df) |>
+      jaspGraphsNg::vl_mark_point(shape = "diamond", filled = TRUE, size = 65, clip = TRUE) |>
+      jaspGraphsNg::vl_encode(
+        x       = jaspGraphsNg::vl_q("mean", title = x_title, scale = x_sc),
+        y       = jaspGraphsNg::vl_q("repetition", title = "Repetition", scale = y_sc),
+        color   = col_enc,
+        tooltip = list(
+          jaspGraphsNg::vl_tooltip("repetition:Q", title = "Repetition"),
+          jaspGraphsNg::vl_tooltip("mean:Q", format = ".3f", title = "Mean")
+        )
+      ),
+    jaspGraphsNg::vl_chart(data.frame(x = mu)) |>
+      jaspGraphsNg::vl_mark_rule(strokeDash = c(5, 4), strokeWidth = 1.6, clip = TRUE) |>
+      jaspGraphsNg::vl_encode(
+        x       = jaspGraphsNg::vl_q("x", title = x_title, scale = x_sc),
+        tooltip = list(jaspGraphsNg::vl_tooltip("x:Q", format = ".3f", title = "True \u03BC"))
       )
-    )
-
-  l_pts <- jaspGraphsNg::vl_chart(sub_df) |>
-    jaspGraphsNg::vl_mark_point(shape = "diamond", filled = TRUE, size = 65, clip = TRUE) |>
-    jaspGraphsNg::vl_encode(
-      x       = jaspGraphsNg::vl_q("mean", title = x_title, scale = x_scale),
-      y       = jaspGraphsNg::vl_q("repetition", title = y_title, scale = jaspGraphsNg::vl_scale(zero = FALSE)),
-      color   = col_enc,
-      tooltip = list(
-        jaspGraphsNg::vl_tooltip("repetition:Q", title = "Repetition"),
-        jaspGraphsNg::vl_tooltip("mean:Q", format = ".3f", title = "Mean")
-      )
-    )
-
-  l_mu <- jaspGraphsNg::vl_chart(data.frame(x = mu)) |>
-    jaspGraphsNg::vl_mark_rule(strokeDash = c(5, 4), strokeWidth = 1.6, clip = TRUE) |>
-    jaspGraphsNg::vl_encode(
-      x       = jaspGraphsNg::vl_q("x", title = x_title, scale = x_scale),
-      tooltip = list(jaspGraphsNg::vl_tooltip("x:Q", format = ".3f", title = "True \u03BC"))
-    )
+  )
 
   h_px <- as.integer(max(260L, min(900L, 180L + k_show * 12L)))
-  jaspGraphsNg::vl_layer(l_ci, l_pts, l_mu) |>
-    jaspGraphsNg::vl_resolve_scale(color = "shared") |>
-    jaspGraphsNg::vl_resolve_legend(color = "shared") |>
-    jaspGraphsNg::vl_properties(width = 520L, height = h_px)
+  .lst_finalize_layers(layers, width = 520L, height = h_px, shared_color = TRUE)
 }
 
 .ci_build_convergence_plot <- function(df, conf_level, zoom_in, zoom_margin) {
-  y_lim <- if (isTRUE(zoom_in)) {
-    c(max(0.0, conf_level - zoom_margin), min(1.0, conf_level + zoom_margin))
-  } else {
-    c(0.0, 1.0)
-  }
-  y_sc <- jaspGraphsNg::vl_scale(domain = as.list(y_lim))
+  y_lim <- if (isTRUE(zoom_in)) c(max(0.0, conf_level - zoom_margin), min(1.0, conf_level + zoom_margin)) else c(0.0, 1.0)
+  y_sc <- jaspGraphsNg::vl_scale(domain = y_lim)
   x_title <- "Number of Replications"
   y_title <- "p(Coverage)"
+  col_enc <- .lst_color_enc("series", c("Observed Coverage", "Target Confidence Level"), title = "Series", colors = c("#1F77B4", "#D62728"))
 
-  col_dom <- c("Observed Coverage", "Target Confidence Level")
-  col_sc <- .lst_vl_color_scale(col_dom, c("#1F77B4", "#D62728"))
-
-  band_l <- jaspGraphsNg::vl_chart(df) |>
-    jaspGraphsNg::vl_mark_area(opacity = 0.25, clip = TRUE) |>
-    jaspGraphsNg::vl_encode(
-      x  = jaspGraphsNg::vl_q("repetition", title = x_title),
-      y  = jaspGraphsNg::vl_q("hpd_lo", title = y_title, scale = y_sc),
-      y2 = jaspGraphsNg::vl_field("hpd_hi")
-    )
-
-  obs_df <- data.frame(
-    repetition = df$repetition,
-    y          = df$cum_cov,
-    series     = rep("Observed Coverage", nrow(df))
-  )
-  tgt_df <- data.frame(
-    repetition = c(1L, nrow(df)),
-    y          = c(conf_level, conf_level),
-    series     = rep("Target Confidence Level", 2L)
-  )
-
-  obs_l <- jaspGraphsNg::vl_chart(obs_df) |>
-    jaspGraphsNg::vl_mark_line(strokeWidth = 2.0, clip = TRUE) |>
-    jaspGraphsNg::vl_encode(
-      x       = jaspGraphsNg::vl_q("repetition", title = x_title),
-      y       = jaspGraphsNg::vl_q("y", title = y_title, scale = y_sc),
-      color   = jaspGraphsNg::vl_n("series", title = "Series",
-                                   legend = jaspGraphsNg::vl_legend(title = "Series"),
-                                   scale = col_sc),
-      tooltip = list(
-        jaspGraphsNg::vl_tooltip("repetition:Q", title = "Replication"),
-        jaspGraphsNg::vl_tooltip("y:Q", format = ".3f", title = "Observed Coverage")
+  layers <- list(
+    # Layer 1 preserves `hpd_lo` / `hpd_hi` fields directly for downstream inspection
+    jaspGraphsNg::vl_chart(df) |>
+      jaspGraphsNg::vl_mark_area(opacity = 0.25, clip = TRUE) |>
+      jaspGraphsNg::vl_encode(
+        x  = jaspGraphsNg::vl_q("repetition", title = x_title),
+        y  = jaspGraphsNg::vl_q("hpd_lo", title = y_title, scale = y_sc),
+        y2 = jaspGraphsNg::vl_field("hpd_hi")
+      ),
+    jaspGraphsNg::vl_chart(data.frame(repetition = df$repetition, y = df$cum_cov, series = rep("Observed Coverage", nrow(df)))) |>
+      jaspGraphsNg::vl_mark_line(strokeWidth = 2.0, clip = TRUE) |>
+      jaspGraphsNg::vl_encode(
+        x       = jaspGraphsNg::vl_q("repetition", title = x_title),
+        y       = jaspGraphsNg::vl_q("y", title = y_title, scale = y_sc),
+        color   = col_enc,
+        tooltip = list(
+          jaspGraphsNg::vl_tooltip("repetition:Q", title = "Replication"),
+          jaspGraphsNg::vl_tooltip("y:Q", format = ".3f", title = "Observed Coverage")
+        )
+      ),
+    jaspGraphsNg::vl_chart(data.frame(repetition = c(1L, nrow(df)), y = c(conf_level, conf_level), series = rep("Target Confidence Level", 2L))) |>
+      jaspGraphsNg::vl_mark_line(strokeDash = c(5, 3), strokeWidth = 1.8, clip = TRUE) |>
+      jaspGraphsNg::vl_encode(
+        x     = jaspGraphsNg::vl_q("repetition", title = x_title),
+        y     = jaspGraphsNg::vl_q("y", title = y_title, scale = y_sc),
+        color = col_enc
       )
-    )
+  )
 
-  tgt_l <- jaspGraphsNg::vl_chart(tgt_df) |>
-    jaspGraphsNg::vl_mark_line(strokeDash = c(5, 3), strokeWidth = 1.8, clip = TRUE) |>
-    jaspGraphsNg::vl_encode(
-      x     = jaspGraphsNg::vl_q("repetition", title = x_title),
-      y     = jaspGraphsNg::vl_q("y", title = y_title, scale = y_sc),
-      color = jaspGraphsNg::vl_n("series", title = "Series",
-                                 legend = jaspGraphsNg::vl_legend(title = "Series"),
-                                 scale = col_sc)
-    )
-
-  jaspGraphsNg::vl_layer(band_l, obs_l, tgt_l) |>
-    jaspGraphsNg::vl_resolve_scale(color = "shared") |>
-    jaspGraphsNg::vl_resolve_legend(color = "shared") |>
-    jaspGraphsNg::vl_properties(width = 520L, height = 320L)
+  .lst_finalize_layers(layers, width = 520L, height = 320L, shared_color = TRUE)
 }
 
 # ── Analysis 8: LSTconfidenceIntervals ───────────────────────────────────────
@@ -732,13 +580,9 @@ LSTconfidenceIntervals <- jaspNg::jasp_analysis(
   report <- jaspNg::jasp_report()
 
   sim <- .step_ci_simulate(
-    mu         = opts$mu,
-    sigma      = opts$sigma,
-    n          = opts$n,
-    conf_level = opts$confidence_interval_interval,
-    n_reps     = opts$n_reps,
-    set_seed   = opts$set_seed,
-    seed       = opts$seed
+    mu = opts$mu, sigma = opts$sigma, n = opts$n,
+    conf_level = opts$confidence_interval_interval, n_reps = opts$n_reps,
+    set_seed = opts$set_seed, seed = opts$seed
   )
   df <- sim$df
 
@@ -765,12 +609,9 @@ LSTconfidenceIntervals <- jaspNg::jasp_analysis(
 
   if (isTRUE(opts$tree_plot)) {
     if (isTRUE(opts$fix_axis_tree_plot) && opts$fix_axis_lower >= opts$fix_axis_upper) {
-      report$callout(
-        "invalid_axis",
-        "Make sure to specify a lower bound that is lower than the upper bound for the x-axis.",
-        level = "warning",
-        title = "Invalid Axis Bounds"
-      )
+      report$callout("invalid_axis",
+                     "Make sure to specify a lower bound that is lower than the upper bound for the x-axis.",
+                     level = "warning", title = "Invalid Axis Bounds")
     } else {
       t_spec <- .ci_build_tree_plot(
         df, opts$mu, opts$confidence_interval_interval, opts$data_plot_show_n,
@@ -784,37 +625,35 @@ LSTconfidenceIntervals <- jaspNg::jasp_analysis(
     k_show <- max(1L, min(nrow(df), as.integer(opts$data_plot_show_n)))
     sub_df <- df[seq_len(k_show), , drop = FALSE]
     ci_hdr <- sprintf("%g%% CI for Mean", opts$confidence_interval_interval * 100.0)
-    t_rows <- lapply(seq_len(k_show), function(i) {
-      list(
-        Repetition   = as.integer(sub_df$repetition[i]),
-        mean         = sub_df$mean[i],
-        n            = as.integer(sub_df$n[i]),
-        sd           = sub_df$sd[i],
-        lower        = sub_df$lower[i],
-        upper        = sub_df$upper[i],
-        successfulCI = if (isTRUE(sub_df$success[i])) "Yes" else "No"
-      )
-    })
+    t_df <- data.frame(
+      Repetition   = as.integer(sub_df$repetition),
+      mean         = sub_df$mean,
+      n            = as.integer(sub_df$n),
+      sd           = sub_df$sd,
+      lower        = sub_df$lower,
+      upper        = sub_df$upper,
+      successfulCI = ifelse(sub_df$success, "Yes", "No"),
+      stringsAsFactors = FALSE
+    )
     report$table(
       "tree_table",
       "Confidence Interval Table",
       columns = list(
-        jaspNg::jasp_col("Repetition",   "Repetition", "int"),
-        jaspNg::jasp_col("mean",         "Mean",       "number"),
-        jaspNg::jasp_col("n",            "n",          "int"),
-        jaspNg::jasp_col("sd",           "SD",         "number"),
-        jaspNg::jasp_col("lower",        "Lower",      "number", overtitle = ci_hdr),
-        jaspNg::jasp_col("upper",        "Upper",      "number", overtitle = ci_hdr),
+        jaspNg::jasp_col("Repetition",   "Repetition",       "int"),
+        jaspNg::jasp_col("mean",         "Mean",             "number"),
+        jaspNg::jasp_col("n",            "n",                "int"),
+        jaspNg::jasp_col("sd",           "SD",               "number"),
+        jaspNg::jasp_col("lower",        "Lower",            "number", overtitle = ci_hdr),
+        jaspNg::jasp_col("upper",        "Upper",            "number", overtitle = ci_hdr),
         jaspNg::jasp_col("successfulCI", "CI contains \u03BC?", "string")
       ),
-      rows = t_rows
+      rows = jaspNg::jasp_df_to_rows(t_df)
     )
   }
 
   if (isTRUE(opts$data_plot)) {
     win <- .lst_sample_window(
-      opts$ci_sample_show_type,
-      length(sim$samples),
+      opts$ci_sample_show_type, length(sim$samples),
       single_val = opts$ci_first_or_last_samples,
       start_val  = opts$ci_from_sample,
       stop_val   = opts$ci_to_sample
@@ -822,11 +661,9 @@ LSTconfidenceIntervals <- jaspNg::jasp_analysis(
     vis <- seq.int(win[["from"]], win[["to"]])
     cap_vis <- if (length(vis) > 12L) vis[seq_len(12L)] else vis
     grp_labels <- sprintf("Repetition %d", cap_vis)
-    vals_all <- unlist(sim$samples[cap_vis], use.names = FALSE)
-    grps_all <- rep(grp_labels, each = opts$n)
     rc_spec <- jaspGraphsNg::jg_raincloud(
-      groups        = grps_all,
-      values        = vals_all,
+      groups        = rep(grp_labels, each = opts$n),
+      values        = unlist(sim$samples[cap_vis], use.names = FALSE),
       group_order   = grp_labels,
       group_label   = "Repetition",
       value_label   = "Value",
@@ -839,10 +676,8 @@ LSTconfidenceIntervals <- jaspNg::jasp_analysis(
   }
 
   if (isTRUE(opts$convergence_plot)) {
-    c_spec <- .ci_build_convergence_plot(
-      df, opts$confidence_interval_interval,
-      opts$convergence_zoom_in, opts$convergence_zoom_margin
-    )
+    c_spec <- .ci_build_convergence_plot(df, opts$confidence_interval_interval,
+                                         opts$convergence_zoom_in, opts$convergence_zoom_margin)
     report$plot("plots/convergence_plot", "Convergence Plot", c_spec, width = 520L, height = 320L)
   }
 
