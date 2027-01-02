@@ -155,10 +155,21 @@ LSTDescriptivesOptions <- jaspNg::jasp_options(
       x     = c(st$q1, st$q2, st$q3),
       label = c(sprintf("Q1 = %.2f", st$q1), sprintf("Median (Q2) = %.2f", st$q2), sprintf("Q3 = %.2f (IQR = %.2f)", st$q3, st$iqr))
     ),
-    LSdescSD     = if (!is.finite(st$sd) || st$sd <= 0.0) NULL else data.frame(
-      x     = c(st$mean - st$sd, st$mean, st$mean + st$sd),
-      label = c(sprintf("Mean - 1 SD (%.2f)", st$mean - st$sd), sprintf("Mean (%.2f)", st$mean), sprintf("Mean + 1 SD (%.2f)", st$mean + st$sd))
-    ),
+    LSdescSD     = if (!is.finite(st$sd) || st$sd <= 0.0) NULL else {
+      m <- st$mean; s <- st$sd
+      k_lo <- max(-4L, min(-1L, as.integer(floor((st$min - m) / s))))
+      k_hi <- min(4L, max(1L, as.integer(ceiling((st$max - m) / s))))
+      ks <- 0L
+      for (step in seq_len(max(abs(k_lo), abs(k_hi)))) {
+        if (-step >= k_lo) ks <- c(ks, -step)
+        if (step <= k_hi)  ks <- c(ks, step)
+      }
+      xs <- m + ks * s
+      series <- ifelse(ks == 0L, sprintf("Mean = %.2f", m), sprintf("\u00B1%d SD", abs(ks)))
+      tags   <- ifelse(ks == 0L, "Mean", sprintf("%+d SD", ks))
+      labels <- ifelse(ks == 0L, sprintf("Mean = %.2f (SD = %.2f)", m, s), sprintf("%+d SD = %.2f", ks, xs))
+      data.frame(x = xs, series = series, tag = tags, label = labels, stringsAsFactors = FALSE)
+    },
     NULL
   )
 }
@@ -166,23 +177,37 @@ LSTDescriptivesOptions <- jaspNg::jasp_options(
 .desc_build_discrete_barplot <- function(vals, x_label, vlines, palette = "colorblind", width = 520L, height = 320L) {
   tab <- table(vals)
   df <- data.frame(x = as.numeric(names(tab)), count = as.integer(tab))
+  has_vl <- !is.null(vlines) && is.data.frame(vlines) && nrow(vlines) > 0L
+  has_tags <- has_vl && ("tag" %in% names(vlines)) && any(!is.na(vlines$tag) & nzchar(as.character(vlines$tag)))
+  max_c <- if (nrow(df) > 0L) max(df$count) else 1L
+  y_sc <- if (has_tags) jaspGraphsNg::vl_scale(domain = c(0.0, max_c * 1.18)) else jaspGraphsNg::vl_scale(zero = TRUE)
 
   bars <- jaspGraphsNg::vl_chart(df) |>
     jaspGraphsNg::vl_mark_bar(opacity = 0.82, strokeWidth = 0.6, clip = TRUE) |>
     jaspGraphsNg::vl_encode(
       x       = jaspGraphsNg::vl_q("x", title = x_label),
-      y       = jaspGraphsNg::vl_q("count", title = "Counts", scale = jaspGraphsNg::vl_scale(zero = TRUE)),
+      y       = jaspGraphsNg::vl_q("count", title = "Counts", scale = y_sc),
       tooltip = list(
         jaspGraphsNg::vl_tooltip("x:Q", title = x_label),
         jaspGraphsNg::vl_tooltip("count:Q", title = "Count")
       )
     )
 
-  has_vl <- !is.null(vlines) && is.data.frame(vlines) && nrow(vlines) > 0L
   layers <- list(bars)
   if (has_vl) {
-    col_vl <- .lst_color_enc("label", vlines$label, title = "Summary", palette = palette)
-    layers[[2L]] <- .lst_vlines_layer(vlines, x_label, col_vl)
+    vl_color_field <- if ("series" %in% names(vlines)) "series" else "label"
+    col_vl <- .lst_color_enc(vl_color_field, vlines[[vl_color_field]], title = "Summary", palette = palette)
+    layers[[length(layers) + 1L]] <- .lst_vlines_layer(
+      vlines, x_label, col_vl,
+      y_label = if (has_tags) "Counts" else NULL,
+      y_max_rule = if (has_tags) max_c * 1.04 else NULL,
+      y_scale = if (has_tags) y_sc else NULL
+    )
+    if (has_tags) {
+      layers[[length(layers) + 1L]] <- .lst_vlines_tag_layer(
+        vlines, x_label, "Counts", max_c * 1.06, col_vl, y_scale = y_sc
+      )
+    }
   }
   .lst_finalize_layers(layers, width = width, height = height, shared_color = has_vl)
 }
@@ -348,12 +373,14 @@ LSTdescriptives <- jaspNg::jasp_analysis(
                   .desc_build_discrete_barplot(vals, x_label, vlines, palette = opts$desc_color_palette),
                   width = 520L, height = 320L)
     } else {
+      use_dens <- identical(hist_mode, "LSdescHistDens")
       h_spec <- .lst_vl_histogram(
         vals,
         x_label        = x_label,
         bin_width_type = opts$desc_bin_width_type,
         manual_bins    = opts$desc_number_of_bins,
-        density        = identical(hist_mode, "LSdescHistDens"),
+        density        = use_dens,
+        show_density   = use_dens,
         show_rugs      = isTRUE(opts$ls_desc_hist_bar_rugs),
         vlines         = vlines,
         palette        = opts$desc_color_palette,

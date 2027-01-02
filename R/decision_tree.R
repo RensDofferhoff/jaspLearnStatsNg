@@ -214,73 +214,120 @@ LSTDecisionTreeOptions <- jaspNg::jasp_options(
   parts
 }
 
+.dt_col_cx   <- c("0" = 0.65, "1" = 2.02, "2" = 3.39, "3" = 4.76, "4" = 6.13, "5" = 7.45, "6" = 9.72, "7" = 13.06)
+.dt_col_hw   <- c("0" = 0.52, "1" = 0.52, "2" = 0.52, "3" = 0.52, "4" = 0.52, "5" = 0.46, "6" = 1.45, "7" = 1.55)
+.dt_col_wrap <- c("0" = 12L,  "1" = 12L,  "2" = 12L,  "3" = 12L,  "4" = 11L,  "5" = 10L,  "6" = 32L,  "7" = 35L)
+
+.dt_wrap_label <- function(text, col_idx) {
+  w <- unname(.dt_col_wrap[as.character(as.integer(round(col_idx)))])
+  if (is.na(w)) w <- 20L
+  if (nchar(text) <= w) return(text)
+  spaced <- gsub("([^ ])/([^ ])", "\\1/ \\2", text, perl = TRUE)
+  lines <- strwrap(spaced, width = w)
+  paste(trimws(gsub("([^ ])/ ([^ ])", "\\1/\\2", lines, perl = TRUE)), collapse = "\n")
+}
+
 .dt_build_vl6_tree <- function(layout, active_ids) {
-  x_map <- c("0" = 0.0, "1" = 1.0, "2" = 2.0, "3" = 3.0, "4" = 4.0, "5" = 5.0, "6" = 6.2, "7" = 8.1)
-  map_x <- function(v) unname(x_map[as.character(as.integer(round(v)))])
+  col_key <- function(v) as.character(as.integer(round(v)))
+  map_cx <- function(v) unname(.dt_col_cx[col_key(v)])
+  map_hw <- function(v) unname(.dt_col_hw[col_key(v)])
 
   nodes <- layout$nodes_df
-  nodes$status <- ifelse(nodes$id %in% active_ids, "Selected Path", "Other Paths")
-  nodes$short_label <- ifelse(nchar(nodes$label) <= 28L, nodes$label, paste0(substr(nodes$label, 1L, 26L), "\u2026"))
-  nodes$xp <- map_x(nodes$x)
-  nodes$yp <- nodes$y
+  y_offset <- min(nodes$y)
+  box_hh <- 0.42
+  chart_w <- 1160L
+  chart_h <- 760L
+  yp_vec <- nodes$y - y_offset
+  y_max_dom <- max(yp_vec) + 0.7
+  y_min_dom <- -2.0
+  px_per_y <- as.numeric(chart_h) / (y_max_dom - y_min_dom)
+  line_h_px <- 10.0
+  hdr_line_h_px <- 11.5
+
+  nodes$status  <- ifelse(nodes$id %in% active_ids, "Selected Path", "Other Paths")
+  nodes$cx      <- map_cx(nodes$x)
+  nodes$hw      <- map_hw(nodes$x)
+  nodes$x_lo    <- nodes$cx - nodes$hw
+  nodes$x_hi    <- nodes$cx + nodes$hw
+  nodes$yp      <- yp_vec
+  nodes$y_lo    <- nodes$yp - box_hh
+  nodes$y_hi    <- nodes$yp + box_hh
+  nodes$wrapped <- mapply(.dt_wrap_label, nodes$label, nodes$x, SIMPLIFY = TRUE, USE.NAMES = FALSE)
+  n_lines <- vapply(strsplit(nodes$wrapped, "\n", fixed = TRUE), length, integer(1L))
+  nodes$y_text  <- nodes$yp - ((n_lines - 1.0) * 0.5) * (line_h_px / px_per_y)
 
   edges <- layout$edges_pair
-  edges$x1p <- map_x(edges$x1)
-  edges$x2p <- map_x(edges$x2)
+  edges$x1p    <- map_cx(edges$x1) + map_hw(edges$x1)
+  edges$x2p    <- map_cx(edges$x2) - map_hw(edges$x2)
+  edges$y1p    <- edges$y1 - y_offset
+  edges$y2p    <- edges$y2 - y_offset
   edges$status <- ifelse((edges$from %in% active_ids) & (edges$to %in% active_ids), "Selected Path", "Other Paths")
 
+  hdr_y <- -1.25 - 0.5 * (hdr_line_h_px / px_per_y)
   headers_df <- data.frame(
-    xp    = c(0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.2, 8.1),
-    yp    = rep(min(nodes$yp) - 1.4, 8L),
+    cx    = unname(.dt_col_cx),
+    yp    = rep(hdr_y, 8L),
     label = c(
-      "Outcome N", "Outcome Type", "Predictors N", "Predictor Type",
-      "Categories", "Design", "Parametric Test", "Non-parametric"
-    )
+      "Outcome\nVariables", "Outcome\nType", "Predictor\nVariables", "Predictor\nType",
+      "Predictor\nCategories", "Design /\nEntities", "Parametric\nTest", "Non-parametric\nAlternative"
+    ),
+    stringsAsFactors = FALSE
   )
 
-  x_dom <- jaspGraphsNg::vl_scale(domain = c(-0.4, 10.2))
-  y_dom <- jaspGraphsNg::vl_scale(domain = c(max(nodes$yp) + 1.0, min(nodes$yp) - 2.2))
-  col_enc <- .lst_color_enc("status", c("Selected Path", "Other Paths"), title = "Decision Path", colors = c("#2CA02C", "#1F77B4"))
+  x_dom <- jaspGraphsNg::vl_scale(domain = c(0.0, 14.80))
+  y_dom <- jaspGraphsNg::vl_scale(domain = c(y_max_dom, y_min_dom))
+  status_dom <- c("Selected Path", "Other Paths")
+  status_sc <- jaspGraphsNg::jg_discrete_color_scale(status_dom, custom_colors = c("#2CA02C", "#1F77B4"))
+  col_leg <- jaspGraphsNg::vl_n(
+    "status", title = "Decision Path", sort = status_dom,
+    legend = jaspGraphsNg::vl_legend(title = "Decision Path"), scale = status_sc
+  )
 
   l_edges <- jaspGraphsNg::vl_chart(edges) |>
-    jaspGraphsNg::vl_mark_rule(strokeWidth = 1.6, opacity = 0.65, clip = TRUE) |>
+    jaspGraphsNg::vl_mark_rule(strokeWidth = 1.6, opacity = 0.75, clip = TRUE) |>
     jaspGraphsNg::vl_encode(
       x     = jaspGraphsNg::vl_q("x1p", title = "", axis = NULL, scale = x_dom),
       x2    = jaspGraphsNg::vl_field("x2p"),
-      y     = jaspGraphsNg::vl_q("y1", title = "", axis = NULL, scale = y_dom),
-      y2    = jaspGraphsNg::vl_field("y2"),
-      color = col_enc
+      y     = jaspGraphsNg::vl_q("y1p", title = "", axis = NULL, scale = y_dom),
+      y2    = jaspGraphsNg::vl_field("y2p"),
+      color = col_leg
     )
 
-  l_nodes <- jaspGraphsNg::vl_chart(nodes) |>
-    jaspGraphsNg::vl_mark_circle(size = 95, opacity = 0.92, clip = TRUE) |>
+  l_boxes <- jaspGraphsNg::vl_chart(nodes) |>
+    jaspGraphsNg::vl_mark_rect(cornerRadius = 4, fillOpacity = 0.18, strokeOpacity = 0.92, strokeWidth = 1.5, clip = TRUE) |>
     jaspGraphsNg::vl_encode(
-      x       = jaspGraphsNg::vl_q("xp", title = "", axis = NULL, scale = x_dom),
-      y       = jaspGraphsNg::vl_q("yp", title = "", axis = NULL, scale = y_dom),
-      color   = col_enc,
+      x       = jaspGraphsNg::vl_q("x_lo", title = "", axis = NULL, scale = x_dom),
+      x2      = jaspGraphsNg::vl_field("x_hi"),
+      y       = jaspGraphsNg::vl_q("y_lo", title = "", axis = NULL, scale = y_dom),
+      y2      = jaspGraphsNg::vl_field("y_hi"),
+      fill    = col_leg,
+      stroke  = col_leg,
       tooltip = list(
-        jaspGraphsNg::vl_tooltip("label:N", title = "Node / Test"),
+        jaspGraphsNg::vl_tooltip("label:N", title = "Step / Test"),
         jaspGraphsNg::vl_tooltip("status:N", title = "Status")
       )
     )
 
   l_labels <- jaspGraphsNg::vl_chart(nodes) |>
-    jaspGraphsNg::vl_mark_text(dx = 7, align = "left", baseline = "middle", fontSize = 9.0, clip = TRUE) |>
+    jaspGraphsNg::vl_mark_text(align = "center", baseline = "middle", fontSize = 8.5, lineHeight = line_h_px, lineBreak = "\n", clip = TRUE) |>
     jaspGraphsNg::vl_encode(
-      x    = jaspGraphsNg::vl_q("xp", title = "", axis = NULL, scale = x_dom),
-      y    = jaspGraphsNg::vl_q("yp", title = "", axis = NULL, scale = y_dom),
-      text = jaspGraphsNg::vl_text("short_label")
+      x    = jaspGraphsNg::vl_q("cx", title = "", axis = NULL, scale = x_dom),
+      y    = jaspGraphsNg::vl_q("y_text", title = "", axis = NULL, scale = y_dom),
+      text = jaspGraphsNg::vl_text("wrapped")
     )
 
   l_headers <- jaspGraphsNg::vl_chart(headers_df) |>
-    jaspGraphsNg::vl_mark_text(align = "left", fontSize = 10.5, fontWeight = "bold", clip = TRUE) |>
+    jaspGraphsNg::vl_mark_text(align = "center", baseline = "middle", fontSize = 10.0, lineHeight = hdr_line_h_px, fontWeight = "bold", lineBreak = "\n", clip = TRUE) |>
     jaspGraphsNg::vl_encode(
-      x    = jaspGraphsNg::vl_q("xp", title = "", axis = NULL, scale = x_dom),
+      x    = jaspGraphsNg::vl_q("cx", title = "", axis = NULL, scale = x_dom),
       y    = jaspGraphsNg::vl_q("yp", title = "", axis = NULL, scale = y_dom),
       text = jaspGraphsNg::vl_text("label")
     )
 
-  .lst_finalize_layers(list(l_edges, l_nodes, l_labels, l_headers), width = 960L, height = 620L, shared_color = TRUE)
+  jaspGraphsNg::vl_layer(list(l_edges, l_boxes, l_labels, l_headers)) |>
+    jaspGraphsNg::vl_resolve_scale(color = "shared", fill = "shared", stroke = "shared") |>
+    jaspGraphsNg::vl_resolve_legend(color = "shared", fill = "shared", stroke = "shared") |>
+    jaspGraphsNg::vl_properties(width = chart_w, height = chart_h)
 }
 
 # ── Analysis 10: LSTdecisionTree ─────────────────────────────────────────────
@@ -399,7 +446,7 @@ LSTdecisionTree <- jaspNg::jasp_analysis(
 
   if (isTRUE(opts$display_full_tree)) {
     report$plot("plots/decision_tree", "Statistical Test Decision Tree",
-                .dt_build_vl6_tree(layout, active_ids), width = 960L, height = 620L)
+                .dt_build_vl6_tree(layout, active_ids), width = 1160L, height = 760L)
   }
 
   report

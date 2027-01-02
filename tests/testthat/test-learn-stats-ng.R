@@ -1054,6 +1054,106 @@ testthat::test_that("Layer 3: D11 `_end` encoded columns + QML {types, value} en
   testthat::expect_equal(r_d_enc$table("descriptives_summary")$rows[[1L]]$n, 45L)
 })
 
+testthat::test_that("Batch 3A P0 visual-parity regressions: density+SD, boxed dtree, finite SV means+padding", {
+  # 1. LSTdescriptives: LSdescHistDens + LSdescSD emits KDE density line + outer SD lines + padded y-domain
+  r_sd <- .lst_run_and_record(
+    jaspLearnStatsNg::LSTdescriptives,
+    data = list(),
+    options = list(
+      lstDescDataType                = "dataRandom",
+      lstDescSampleDistType          = "lstSampleDistCont",
+      LSdescContinuousDistributions  = "skewedNormal",
+      lstDescSampleN                 = 60L,
+      lstDescSampleSeed              = 123L,
+      skewedNormalDistributionLocation = 0.0,
+      skewedNormalDistributionScale  = 2.0,
+      skewedNormalDistributionShape  = 5.0,
+      LSdescStatistics               = "LSdescSD",
+      LSdescHistBar                  = TRUE,
+      LSdescHistCountOrDens          = "LSdescHistDens",
+      LSdescHistBarRugs              = TRUE,
+      descBinWidthType               = "scott",
+      LSdescDotPlot                  = TRUE,
+      LSdescDotPlotRugs              = TRUE,
+      descColorPalette               = "ggplot2"
+    ),
+    expect_legend_ids = c("plots/histogram", "plots/dotplot")
+  )
+  h_spec <- r_sd$plot("plots/histogram")$spec
+  h_marks <- vapply(h_spec$layer, function(ly) if (is.list(ly$mark)) ly$mark$type else as.character(ly$mark), character(1L))
+  testthat::expect_true(all(c("bar", "line", "rule", "text") %in% h_marks))
+  rule_ly <- h_spec$layer[[which(h_marks == "rule")[1L]]]
+  rule_tags <- as.character(rule_ly$data$values$tag)
+  testthat::expect_true(all(c("-2 SD", "-1 SD", "Mean", "+1 SD", "+2 SD") %in% rule_tags))
+
+  d_spec <- r_sd$plot("plots/dotplot")$spec
+  d_marks <- vapply(d_spec$layer, function(ly) if (is.list(ly$mark)) ly$mark$type else as.character(ly$mark), character(1L))
+  pts_ly <- d_spec$layer[[which(d_marks == "circle")[1L]]]
+  max_stack <- max(pts_ly$data$values$y)
+  y_dom <- as.numeric(pts_ly$encoding$y$scale$domain)
+  testthat::expect_equal(y_dom[1L], 0.0)
+  testthat::expect_gt(y_dom[2L], max_stack)
+
+  # 2. LSTdecisionTree: boxed rects + box-clipped rule edges + untruncated wrapped text
+  r_dt <- .lst_run_and_record(
+    jaspLearnStatsNg::LSTdecisionTree,
+    options = list(
+      nOutcomeVariables    = "nOutcomeOne",
+      typeOutcomeVariables = "typeOutcomeCont",
+      nPredictor           = "onePredictor",
+      typePredictor        = "typePredictorCat",
+      nCatPredictor        = "nCatPredictorTwoPlus",
+      repCatPredictor      = "repCatPredictor",
+      parametricTest       = "nonparametric",
+      displayFullTree      = TRUE
+    ),
+    expect_legend_ids = "plots/decision_tree"
+  )
+  dt_spec <- r_dt$plot("plots/decision_tree")$spec
+  dt_marks <- vapply(dt_spec$layer, function(ly) if (is.list(ly$mark)) ly$mark$type else as.character(ly$mark), character(1L))
+  testthat::expect_identical(dt_marks, c("rule", "rect", "text", "text"))
+  edge_df <- dt_spec$layer[[1L]]$data$values
+  box_df  <- dt_spec$layer[[2L]]$data$values
+  testthat::expect_true(all(edge_df$x2p > edge_df$x1p))
+  testthat::expect_true(all(round(edge_df$x1p, 4L) %in% round(box_df$x_hi, 4L)))
+  testthat::expect_true(all(round(edge_df$x2p, 4L) %in% round(box_df$x_lo, 4L)))
+  testthat::expect_false(any(grepl("\u2026|\\.\\.\\.", box_df$wrapped)))
+  testthat::expect_identical(dt_spec$layer[[3L]]$mark$lineBreak, "\n")
+
+  # 3. LSTsampleVariability finite normal: vertical mean rule across all 7 facets + padded y-domain
+  r_sv <- .lst_run_and_record(
+    jaspLearnStatsNg::LSTsampleVariability,
+    options = list(
+      svParentSizeType      = "svParentFinite",
+      svParentSize          = 60L,
+      cltParentDistribution = "normal",
+      cltMean               = 10.0,
+      cltStdDev             = 2.0,
+      cltSampleSize         = 7L,
+      cltSampleAmount       = 7L,
+      cltSampleSeed         = 302L,
+      svSampleShowType      = "all",
+      parentShow            = TRUE,
+      samplesShow           = TRUE
+    ),
+    expect_legend_ids = c("plots/parent_distribution", "plots/samples")
+  )
+  pop_spec <- r_sv$plot("plots/parent_distribution")$spec
+  pop_pts <- pop_spec$layer[[1L]]
+  pop_y_dom <- as.numeric(pop_pts$encoding$y$scale$domain)
+  testthat::expect_equal(pop_y_dom[1L], 0.0)
+  testthat::expect_gt(pop_y_dom[2L], max(pop_pts$data$values$y))
+
+  samp_spec <- r_sv$plot("plots/samples")$spec
+  testthat::expect_equal(length(unique(samp_spec$data$values$panel)), 7L)
+  testthat::expect_equal(sum(samp_spec$data$values$is_mean), 7L)
+  s_marks <- vapply(samp_spec$spec$layer, function(ly) if (is.list(ly$mark)) ly$mark$type else as.character(ly$mark), character(1L))
+  testthat::expect_identical(s_marks, c("circle", "rule"))
+  s_y_dom <- as.numeric(samp_spec$spec$layer[[1L]]$encoding$y$scale$domain)
+  testthat::expect_equal(s_y_dom[1L], 0.0)
+  testthat::expect_gt(s_y_dom[2L], max(samp_spec$data$values$y))
+})
+
 testthat::test_that("Layer 3: Strict Node vega-lite@6.5.0 + vega.parse() compile gate on ALL emitted plots", {
   items <- .lst_emitted_plots$items
   testthat::expect_gt(length(items), 30L)

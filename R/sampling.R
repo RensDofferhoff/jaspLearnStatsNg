@@ -353,12 +353,14 @@ LSTSampleVariabilityOptions <- do.call(jaspNg::jasp_options, c(list(
     dummy_x <- jaspNg::jasp_with_seed(123L, sort(stats::runif(n, -3.0, 3.0)))
     df <- .lst_stacked_dotplot_df(dummy_x, n_bins = min(30L, max(10L, n %/% 3L)))
     df$outcome <- ifelse(pop_x[df$idx] == 1.0, "Outcome 1", "Outcome 2")
+    max_y <- if (nrow(df) > 0L) max(df$y, na.rm = TRUE) else 1L
+    y_top <- as.numeric(max_y + max(1L, as.integer(ceiling(max_y * 0.15))))
     return(
       jaspGraphsNg::vl_chart(df) |>
         jaspGraphsNg::vl_mark_circle(size = 55, opacity = 0.88, clip = TRUE) |>
         jaspGraphsNg::vl_encode(
-          x       = jaspGraphsNg::vl_q("x", title = "Population Units"),
-          y       = jaspGraphsNg::vl_q("y", title = "Count", scale = jaspGraphsNg::vl_scale(zero = TRUE)),
+          x       = jaspGraphsNg::vl_q("x", title = "Population Units", scale = jaspGraphsNg::vl_scale(zero = FALSE)),
+          y       = jaspGraphsNg::vl_q("y", title = "Count", scale = jaspGraphsNg::vl_scale(domain = c(0.0, y_top))),
           color   = .lst_color_enc("outcome", c("Outcome 1", "Outcome 2"), title = "Outcome", palette = palette),
           tooltip = list(
             jaspGraphsNg::vl_tooltip("outcome:N", title = "Outcome"),
@@ -386,9 +388,15 @@ LSTSampleVariabilityOptions <- do.call(jaspNg::jasp_options, c(list(
   pop_x <- sim_res$pop_x
   n_pop <- length(pop_x)
   cap_idx <- if (length(visible_idx) > 20L) visible_idx[seq_len(20L)] else visible_idx
-  base_vals <- if (identical(distribution, "binomial")) jaspNg::jasp_with_seed(123L, sort(stats::runif(n_pop, -3.0, 3.0))) else pop_x
+  is_binom <- identical(distribution, "binomial")
+  base_vals <- if (is_binom) jaspNg::jasp_with_seed(123L, sort(stats::runif(n_pop, -3.0, 3.0))) else pop_x
   base_df <- .lst_stacked_dotplot_df(base_vals, n_bins = min(30L, max(10L, n_pop %/% 3L)))
   accent <- jaspGraphsNg::jg_resolve_discrete_palette(palette, 1L)[1L]
+
+  max_y <- if (nrow(base_df) > 0L) max(base_df$y, na.rm = TRUE) else 1L
+  y_top <- as.numeric(max_y + max(1L, as.integer(ceiling(max_y * 0.15))))
+  x_sc <- jaspGraphsNg::vl_scale(zero = FALSE)
+  y_sc <- jaspGraphsNg::vl_scale(domain = c(0.0, y_top))
 
   rows_all <- vector("list", length(cap_idx))
   prev_taken <- integer(0)
@@ -400,32 +408,64 @@ LSTSampleVariabilityOptions <- do.call(jaspNg::jasp_options, c(list(
       ifelse(base_df$idx %in% prev_taken, "Previously Sampled", "Remaining")
     )
     prev_taken <- unique(c(prev_taken, cur))
-    pnl <- if (identical(distribution, "binomial")) {
+    m_i <- as.numeric(sim_res$sample_means[s_idx])
+    pnl <- if (is_binom) {
       sprintf("Sample %d (O1=%d, O2=%d)", s_idx, sum(sim_res$samples[[s_idx]] == 1.0), sum(sim_res$samples[[s_idx]] == 2.0))
     } else {
-      sprintf("Sample %d (M=%.2f)", s_idx, sim_res$sample_means[s_idx])
+      sprintf("Sample %d (M=%.2f)", s_idx, m_i)
     }
-    rows_all[[j]] <- data.frame(panel = rep(pnl, nrow(base_df)), x = base_df$x, y = base_df$y, status = status)
+    nr <- nrow(base_df)
+    rows_all[[j]] <- data.frame(
+      panel       = rep(pnl, nr),
+      x           = base_df$x,
+      y           = base_df$y,
+      status      = status,
+      sample_mean = rep(m_i, nr),
+      is_mean     = seq_len(nr) == 1L,
+      stringsAsFactors = FALSE
+    )
   }
   panel_order <- vapply(rows_all, function(d) as.character(d$panel[1L]), character(1L))
   df_all <- do.call(rbind, rows_all)
 
-  base <- jaspGraphsNg::vl_chart(df_all) |>
+  col_enc <- .lst_color_enc(
+    "status", c("Current Sample", "Remaining", "Previously Sampled"),
+    title = "Unit Status", colors = c(accent, "#888888", "#D3D3D3")
+  )
+  pts <- jaspGraphsNg::vl_chart() |>
     jaspGraphsNg::vl_mark_circle(size = 38, opacity = 0.88, clip = TRUE) |>
     jaspGraphsNg::vl_encode(
-      x       = jaspGraphsNg::vl_q("x", title = "Value"),
-      y       = jaspGraphsNg::vl_q("y", title = "Count", scale = jaspGraphsNg::vl_scale(zero = TRUE)),
-      color   = .lst_color_enc("status", c("Current Sample", "Remaining", "Previously Sampled"),
-                               title = "Unit Status", colors = c(accent, "#888888", "#D3D3D3")),
+      x       = jaspGraphsNg::vl_q("x", title = "Value", scale = x_sc),
+      y       = jaspGraphsNg::vl_q("y", title = "Count", scale = y_sc),
+      color   = col_enc,
       tooltip = list(
         jaspGraphsNg::vl_tooltip("panel:N", title = "Sample"),
         jaspGraphsNg::vl_tooltip("status:N", title = "Status"),
         jaspGraphsNg::vl_tooltip("x:Q", format = ".2f", title = "Value")
       )
-    ) |>
-    jaspGraphsNg::vl_properties(width = 250L, height = 165L)
+    )
 
-  jaspGraphsNg::vl_facet(base, facet = jaspGraphsNg::vl_o("panel", title = NULL, sort = panel_order), columns = 2L)
+  if (is_binom) {
+    base <- pts |> jaspGraphsNg::vl_properties(width = 250L, height = 165L)
+    base$data <- jaspGraphsNg::vl_chart(df_all)$data
+    return(jaspGraphsNg::vl_facet(base, facet = jaspGraphsNg::vl_o("panel", title = NULL, sort = panel_order), columns = 2L))
+  }
+
+  mean_rule <- jaspGraphsNg::vl_chart() |>
+    jaspGraphsNg::vl_transform(list(filter = "datum.is_mean === true")) |>
+    jaspGraphsNg::vl_mark_rule(strokeWidth = 1.8, strokeDash = c(4, 3), clip = TRUE) |>
+    jaspGraphsNg::vl_encode(
+      x       = jaspGraphsNg::vl_q("sample_mean", title = "Value", scale = x_sc),
+      tooltip = list(
+        jaspGraphsNg::vl_tooltip("panel:N", title = "Sample"),
+        jaspGraphsNg::vl_tooltip("sample_mean:Q", format = ".3f", title = "Sample Mean")
+      )
+    )
+
+  layered <- jaspGraphsNg::vl_layer(list(pts, mean_rule)) |>
+    jaspGraphsNg::vl_properties(width = 250L, height = 165L)
+  layered$data <- jaspGraphsNg::vl_chart(df_all)$data
+  jaspGraphsNg::vl_facet(layered, facet = jaspGraphsNg::vl_o("panel", title = NULL, sort = panel_order), columns = 2L)
 }
 
 # ── Shared Runner for CLT & SE ───────────────────────────────────────────────
